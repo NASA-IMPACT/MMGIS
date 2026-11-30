@@ -5,7 +5,7 @@ import {
     periodHolding,
     parseUtc,
 } from './layerTimePolicy'
-import { resolveListedEntries } from './listedDates'
+import { readEntry, resolveListedEntries } from './listedDates'
 
 /**
  * A layer's declared data coverage, read from its `time` config.
@@ -39,8 +39,16 @@ function resolveInstant(raw) {
     return parseUtc(raw)
 }
 
-/** One bound of an extent: the exact instant it names, or open. */
-function resolveBound(raw, open) {
+/**
+ * One bound of an extent: the instant it names, or open. An ISO 8601 end
+ * with no time of day runs to the close of the year, month or day it names,
+ * so 2020-12-31 covers all of 31 December; any other bound is exact.
+ */
+function resolveBound(raw, open, edge) {
+    if (edge === 'end' && !isMovingBound(raw)) {
+        const entry = raw == null ? null : readEntry(raw)
+        if (entry != null && entry.unit !== 'hour') return entry.end
+    }
     const instant = resolveInstant(raw)
     return instant == null ? open : instant
 }
@@ -104,8 +112,8 @@ function readDataCoverage(time) {
     const hasEnd = time.dataEndTime != null && time.dataEndTime !== ''
     if (!hasStart && !hasEnd) return null
 
-    const start = resolveBound(time.dataStartTime, -Infinity)
-    const end = resolveBound(time.dataEndTime, Infinity)
+    const start = resolveBound(time.dataStartTime, -Infinity, 'start')
+    const end = resolveBound(time.dataEndTime, Infinity, 'end')
 
     if (start > end) {
         console.warn(
@@ -120,16 +128,15 @@ function readDataCoverage(time) {
 
 /**
  * The window a layer would request, `[time.start, time.end]`, as epoch
- * milliseconds. Null when either bound is missing or unreadable. The
- * current instant is the window's end, not its middle — see
- * TimeControl.updateLayersTime.
+ * milliseconds, read in UTC like the extent it is compared against. Null
+ * when either bound is missing or unreadable. The current instant is the
+ * window's end, not its middle — see TimeControl.updateLayersTime.
  */
 export function parseRequestedWindow(time) {
     if (time == null) return null
-    if (time.start == null || time.end == null) return null
-    const start = new Date(time.start).getTime()
-    const end = new Date(time.end).getTime()
-    if (Number.isNaN(start) || Number.isNaN(end)) return null
+    const start = parseUtc(time.start)
+    const end = parseUtc(time.end)
+    if (start == null || end == null) return null
     return { start, end }
 }
 

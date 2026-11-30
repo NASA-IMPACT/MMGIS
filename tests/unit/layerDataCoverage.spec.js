@@ -165,10 +165,28 @@ describe('resolveDataCoverage over an extent', () => {
         ])
     })
 
-    test('reads a date-only or month-only bound as its first instant', () => {
-        expect(extent('2020-01', '2020-03-04').spans).toEqual([
-            { start: ms('2020-01-01T00:00:00Z'), end: ms('2020-03-04T00:00:00Z') },
+    test('reads a date-only or month-only start as its first instant', () => {
+        expect(extent('2020-01', '2020-03-04T12:00Z').spans).toEqual([
+            { start: ms('2020-01-01T00:00:00Z'), end: ms('2020-03-04T12:00:00Z') },
         ])
+    })
+
+    test('runs a date-only, month-only or year-only end to the close of its unit', () => {
+        expect(extent('2020-01-01', '2020-12-31').spans[0].end).toBe(
+            ms('2020-12-31T23:59:59.999Z')
+        )
+        expect(extent('2020-01-01', '2020-03').spans[0].end).toBe(
+            ms('2020-03-31T23:59:59.999Z')
+        )
+        expect(extent('2019-01-01', '2020').spans[0].end).toBe(
+            ms('2020-12-31T23:59:59.999Z')
+        )
+    })
+
+    test('reads an end with a time of day exactly, even at midnight', () => {
+        expect(extent('2020-01-01', '2020-12-31T00:00:00Z').spans[0].end).toBe(
+            ms('2020-12-31T00:00:00Z')
+        )
     })
 
     test('reads an ISO 8601 bound with no offset in UTC', () => {
@@ -201,7 +219,7 @@ describe('resolveDataCoverage over an extent', () => {
 
         expect(coverage.kind).toBe('continuous')
         expect(coverage.spans).toEqual([
-            { start: ms('2020-01-01T00:00:00Z'), end: ms('2020-12-31T00:00:00Z') },
+            { start: ms('2020-01-01T00:00:00Z'), end: ms('2020-12-31T23:59:59.999Z') },
         ])
     })
 
@@ -210,7 +228,7 @@ describe('resolveDataCoverage over an extent', () => {
             { start: ms('2020-01-01T00:00:00Z'), end: Infinity },
         ])
         expect(extent(undefined, '2020-12-31').spans).toEqual([
-            { start: -Infinity, end: ms('2020-12-31T00:00:00Z') },
+            { start: -Infinity, end: ms('2020-12-31T23:59:59.999Z') },
         ])
     })
 
@@ -388,7 +406,7 @@ describe('resolveDataCoverage caching', () => {
         time.dataEndTime = '2020-06-30'
 
         expect(resolveDataCoverage(time).spans[0].end).toBe(
-            ms('2020-06-30T00:00:00Z')
+            ms('2020-06-30T23:59:59.999Z')
         )
     })
 
@@ -476,6 +494,33 @@ describe('parseRequestedWindow', () => {
             start: ms('2020-03-01T00:00:00Z'),
             end: ms('2020-03-02T00:00:00Z'),
         })
+    })
+
+    test('reads a window with no zone in UTC, like the extent', () => {
+        expect(
+            parseRequestedWindow({
+                start: '2020-03-04T14:30',
+                end: '2020/03/04 16:10:00',
+            })
+        ).toEqual({
+            start: ms('2020-03-04T14:30:00Z'),
+            end: ms('2020-03-04T16:10:00Z'),
+        })
+    })
+
+    test('gates a window with no zone against the extent in UTC', () => {
+        const layer = {
+            time: {
+                enabled: true,
+                dataStartTime: '2020-03-04T00:00:00Z',
+                dataEndTime: '2020-03-04T18:00:00Z',
+                start: '2020-03-04T10:00',
+                end: '2020-03-04T17:00',
+            },
+        }
+        expect(evaluateLayerDataCoverage(layer).outOfDataRange).toBe(false)
+        layer.time.end = '2020-03-04T19:00'
+        expect(evaluateLayerDataCoverage(layer).outOfDataRange).toBe(true)
     })
 
     test('is null when a bound is missing or unreadable', () => {

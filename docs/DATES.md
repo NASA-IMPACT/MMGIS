@@ -87,7 +87,7 @@ The only home for a layer's acquisition range is a pair of fields on the layer i
 
 The coverage gate (`layerDataCoverage.js`) hides a layer when the cursor is outside these two times. Every time is UTC: a concrete datetime with no zone, in ISO 8601 or a looser format like `2020/03/04 14:30`, is read as UTC, never as the viewer's local time. A zone the string names, like `Z`, `+02:00` or `GMT`, is kept. The gate reads the two times:
 
-- **By default, exactly as written.** An end of `2026-11-20T14:15:27Z` stops coverage at that second. A date with no time, like `2020-03-04`, means midnight at the start of that day.
+- **By default, exactly as written.** An end of `2026-11-20T14:15:27Z` stops coverage at that second. A start with no time, like `2020-03-04`, means midnight at the start of that day. An ISO 8601 end with no time runs to the end of the year, month or day it names: `2020-12-31` covers all of 31 December, `2020-03` all of March. An end with a time, even `T00:00:00Z`, is exact.
 - **For a periodic layer, widened to whole periods.** A layer is periodic when its `interval` is an hour or longer and it has no Data Dates. The start moves back to the beginning of its period and the end moves forward to the end of its period. With `interval: P1D`, an end of `2020-03-04T14:30Z` covers all of 4 March.
 
 The widening only decides whether the layer shows. The coverage `layers:getDataCoverage` reports always keeps the times exactly as written, so it matches the timeline band.
