@@ -2,6 +2,8 @@ import {
     resolveTimePolicy,
     isPeriodicRequest,
     takesPeriodWindow,
+    periodHolding,
+    parseUtc,
 } from './layerTimePolicy'
 import { readEntry, resolveListedEntries } from './listedDates'
 
@@ -21,26 +23,34 @@ const isMovingBound = (raw) =>
     typeof raw === 'string' && raw.trim().startsWith('now')
 
 /**
- * One bound of an extent. Absent or unreadable is open. A `now` bound is
- * resolved by the core's time-policy reader, so it accepts the same
- * `now [± <ISO 8601 duration>] [/ y|M|d|h]` forms every other reader of
- * these fields does.
- * An ISO 8601 bound covers its whole unit, so a start opens at the beginning
- * of what it names and an end closes at the close of it: an end of 2020-03
- * runs to the last instant of March. Anything else is read leniently as the
- * exact instant it names, because configs carry these bounds in looser
- * formats too.
+ * The instant one extent bound names, or null when it is absent or
+ * unreadable. A `now` bound is resolved by the core's time-policy reader,
+ * so it accepts the same `now [± <ISO 8601 duration>] [/ y|M|d|h]` forms
+ * every other reader of these fields does. Anything else is a concrete
+ * datetime read in UTC (`parseUtc`), any part left out filled with its
+ * start, so 2020-03 is 1 March 00:00.
  */
-function resolveBound(raw, open, edge) {
-    if (raw == null || raw === '') return open
+function resolveInstant(raw) {
+    if (raw == null || raw === '') return null
     if (isMovingBound(raw)) {
         const iso = resolveTimePolicy(raw, { now: new Date(Date.now()) })
-        return iso == null ? open : new Date(iso).getTime()
+        return iso == null ? null : new Date(iso).getTime()
     }
-    const entry = readEntry(raw)
-    if (entry) return edge === 'start' ? entry.start : entry.end
-    const parsed = new Date(raw).getTime()
-    return Number.isNaN(parsed) ? open : parsed
+    return parseUtc(raw)
+}
+
+/**
+ * One bound of an extent: the instant it names, or open. An ISO 8601 end
+ * with no time of day runs to the close of the year, month or day it names,
+ * so 2020-12-31 covers all of 31 December; any other bound is exact.
+ */
+function resolveBound(raw, open, edge) {
+    if (edge === 'end' && !isMovingBound(raw)) {
+        const entry = raw == null ? null : readEntry(raw)
+        if (entry != null && entry.unit !== 'hour') return entry.end
+    }
+    const instant = resolveInstant(raw)
+    return instant == null ? open : instant
 }
 
 // time config -> its resolved coverage and the fields it was read from
@@ -75,7 +85,12 @@ export function resolveDataCoverage(time) {
         coverage?.kind !== 'sparse' &&
         (isMovingBound(dataStartTime) || isMovingBound(dataEndTime))
     if (!moving)
-        resolved.set(time, { dataDates, dataStartTime, dataEndTime, coverage })
+        resolved.set(time, {
+            dataDates,
+            dataStartTime,
+            dataEndTime,
+            coverage,
+        })
     return coverage
 }
 
@@ -113,16 +128,15 @@ function readDataCoverage(time) {
 
 /**
  * The window a layer would request, `[time.start, time.end]`, as epoch
- * milliseconds. Null when either bound is missing or unreadable. The
- * current instant is the window's end, not its middle — see
- * TimeControl.updateLayersTime.
+ * milliseconds, read in UTC like the extent it is compared against. Null
+ * when either bound is missing or unreadable. The current instant is the
+ * window's end, not its middle — see TimeControl.updateLayersTime.
  */
 export function parseRequestedWindow(time) {
     if (time == null) return null
-    if (time.start == null || time.end == null) return null
-    const start = new Date(time.start).getTime()
-    const end = new Date(time.end).getTime()
-    if (Number.isNaN(start) || Number.isNaN(end)) return null
+    const start = parseUtc(time.start)
+    const end = parseUtc(time.end)
+    if (start == null || end == null) return null
     return { start, end }
 }
 
@@ -134,6 +148,30 @@ function spansContain(spans, instant) {
 /** Whether any span shares an instant with `[start, end]`. Inclusive. */
 function spansOverlap(spans, start, end) {
     return spans.some((span) => span.start <= end && start <= span.end)
+}
+
+/**
+ * A continuous layer's spans as the cursor test reads them. A periodic layer
+ * (see `periodHolding`) has its data a whole period at a time, so each span
+ * opens at the start of the period holding its start and closes at the last
+ * instant of the period holding its end. Any other layer, and every listed
+ * entry, is read as declared. The published spans stay exact; only the
+ * verdict sees these.
+ */
+function spansForCursor(time, coverage) {
+    if (coverage.kind !== 'continuous') return coverage.spans
+    return coverage.spans.map(({ start, end }) => {
+        const first = Number.isFinite(start)
+            ? periodHolding(time, new Date(start))
+            : null
+        const last = Number.isFinite(end)
+            ? periodHolding(time, new Date(end))
+            : null
+        return {
+            start: first == null ? start : first[0].getTime(),
+            end: last == null ? end : last[1].getTime() - 1,
+        }
+    })
 }
 
 /**
@@ -171,7 +209,8 @@ function awaitsRun(time) {
  * instant. The window's start is the chart's left edge and says nothing
  * about the layer, so however much coverage the rest of the window holds, a
  * layer is out of range at an instant it has nothing for, and the gate
- * agrees with where the timeline draws the layer's data.
+ * agrees with where the timeline draws the layer's data. A periodic layer's
+ * extent is first widened to whole periods (`spansForCursor`).
  *
  * For a layer requesting one period (`periodic: true`), the whole period is
  * the request: it is out of range only when `[start, end]` overlaps no
@@ -203,7 +242,10 @@ export function evaluateLayerDataCoverage(layer) {
                   requestedWindow.start,
                   requestedWindow.end
               )
-            : spansContain(coverage.spans, requestedWindow.end)))
+            : spansContain(
+                  spansForCursor(layer.time, coverage),
+                  requestedWindow.end
+              )))
 
     return {
         outOfDataRange,
