@@ -482,3 +482,38 @@ export function isPeriodicRequest(
         return anchorOf(time) != null || calendarUnitOf(cadence) != null
     return layerRequestWindow(time, cursor, cursor).periodic
 }
+
+/**
+ * A layer's temporal extent as every reader should see it: the extent
+ * `resolveTemporalExtent` gives, except that a layer requesting one period
+ * at a time (`takesPeriodWindow`) ends on the last inclusive second of its
+ * last period. That is the window it requests there, so the extent covers
+ * the data drawn for that period, not just the instant it starts. The end
+ * then follows the period grid, so it can fall after `now`: an hourly layer
+ * ending `now` runs to the end of the current hour, and a daily one
+ * anchored at 06:00 runs to 05:59:59 the next morning.
+ *
+ * @param layer - The layer's config: its `type` and `time` block.
+ * @param options.now - Injectable current moment (tests).
+ */
+export function temporalExtentOf(
+    layer:
+        | {
+              type?: string
+              time?:
+                  | (RequestTimeConfig & {
+                        dataEndTime?: string | null
+                        endProp?: string | null
+                    })
+                  | null
+          }
+        | null
+        | undefined,
+    options: { now?: Date } = {}
+): TemporalExtent {
+    const time = layer?.time
+    const extent = resolveTemporalExtent(time, options)
+    if (extent.end == null || !takesPeriodWindow(layer)) return extent
+    const lastPeriod = layerRequestWindow(time, extent.end, extent.end)
+    return { ...extent, end: lastPeriod.end }
+}

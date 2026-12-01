@@ -20,11 +20,10 @@ import {
     leadAt,
 } from '../TimeControl_/layerRunSource'
 import {
-    resolveTemporalExtent,
+    temporalExtentOf,
     parseISODuration,
     periodAnchorOf,
     takesPeriodWindow,
-    layerRequestWindow,
 } from '../TimeControl_/layerTimePolicy'
 import { fetchLayerExtentSource } from '../TimeControl_/layerExtentSource'
 import {
@@ -70,9 +69,7 @@ let _providerCleanups = []
 // `interval` is the layer's parsed `time.interval` (a Duration), or null
 // when it declares none or an unparseable one — a plugin reads the cadence
 // without parsing ISO-8601 durations itself. `periodAnchor` is where the
-// layer's requested periods step from, or null when it requests none. A
-// periodic layer's extent ends on the last second of its last period, the
-// same window it requests there.
+// layer's requested periods step from, or null when it requests none.
 const temporalExtentFor = (uuid) => {
     const layer = L_.layers.data[uuid]
     const time = layer?.time
@@ -81,10 +78,7 @@ const temporalExtentFor = (uuid) => {
             ? parseISODuration(String(time.interval).trim())
             : null
     const periodAnchor = takesPeriodWindow(layer) ? periodAnchorOf(time) : null
-    const extent = resolveTemporalExtent(time)
-    if (periodAnchor != null && extent.end != null)
-        extent.end = layerRequestWindow(time, extent.end, extent.end).end
-    return { ...extent, interval, periodAnchor }
+    return { ...temporalExtentOf(layer), interval, periodAnchor }
 }
 
 const runsFor = (uuid) => {

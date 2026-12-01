@@ -169,8 +169,9 @@ const requestedDateLine = (
  * A periodic request is one whole period, and the server answers it with that
  * period's scene, so the period prints whole — its end is already the last
  * inclusive second, so it prints as it is. It is not clipped to the coverage:
- * core floors a periodic extent's end to the last step's start, so clipping
- * would cut the last period down to an instant. Any other request prints the
+ * the scene covers the whole period, and a coverage start inside a period (a
+ * `now - P30D` start on a daily calendar cadence) would cut the first period
+ * short. Any other request prints the
  * part of the coverage it could have returned.
  */
 const collectedDateLine = (

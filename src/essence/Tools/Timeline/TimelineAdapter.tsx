@@ -461,7 +461,7 @@ export const TimelineAdapter: React.FC = () => {
                     : 'var(--theme-color-base, #71767a)'
 
                 // Core resolves the authored data times (open-ended "now",
-                // duration offsets, cadence flooring); the resolvers below
+                // duration offsets, the interval grid); the resolvers below
                 // read plain timestamps. A bound core could not read stays
                 // as written, so it falls back the way it always has.
                 const extent = extents?.[layerName]

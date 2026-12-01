@@ -9,6 +9,7 @@ import {
     isPeriodicRequest,
     takesPeriodWindow,
     periodAnchorOf,
+    temporalExtentOf,
 } from '../../src/essence/Basics/TimeControl_/layerTimePolicy'
 
 /**
@@ -661,5 +662,118 @@ describe('periodAnchorOf', () => {
         expect(periodAnchorOf(time({ interval: 'P7D' }))).toBeNull()
         expect(periodAnchorOf(time({ interval: 'PT30M' }))).toBeNull()
         expect(periodAnchorOf(time({}))).toBeNull()
+    })
+})
+
+describe('temporalExtentOf', () => {
+    // NOW is 2026-08-25T15:42:31.5Z.
+    const layer = (type, time) => ({ type, time: { enabled: true, ...time } })
+
+    test.each([
+        [
+            // NAQFC: hourly forecast leads 1-72 from a 12Z run.
+            'a periodic layer ends on its last period\'s last second',
+            layer('tile', {
+                dataStartTime: '2026-08-25T13:00:00Z',
+                dataEndTime: '2026-08-28T12:00:00Z',
+                interval: 'PT1H',
+            }),
+            '2026-08-25T13:00:00Z',
+            '2026-08-28T12:59:59Z',
+        ],
+        [
+            'a daily layer ending now runs to the end of today (UTC)',
+            layer('tile', {
+                dataStartTime: 'now - P30D',
+                dataEndTime: 'now',
+                interval: 'P1D',
+            }),
+            '2026-07-26T15:42:31Z',
+            '2026-08-25T23:59:59Z',
+        ],
+        [
+            'a daily layer anchored at 06:00 runs into tomorrow morning',
+            layer('tile', {
+                dataStartTime: '2026-08-01T06:00:00Z',
+                dataEndTime: 'now',
+                interval: 'P1D',
+            }),
+            '2026-08-01T06:00:00Z',
+            '2026-08-26T05:59:59Z',
+        ],
+        [
+            'an hourly layer ending now runs to the end of the hour',
+            layer('vector', {
+                dataStartTime: 'now - P1D',
+                dataEndTime: 'now',
+                interval: 'PT1H',
+            }),
+            '2026-08-24T15:42:31Z',
+            '2026-08-25T15:59:59Z',
+        ],
+        [
+            'a layer listing Data Dates keeps the floored end',
+            layer('tile', {
+                dataStartTime: '2026-08-01T06:00:00Z',
+                dataEndTime: 'now',
+                interval: 'P1D',
+                dataDates: ['2026-08-01', '2026-08-25'],
+            }),
+            '2026-08-01T06:00:00Z',
+            '2026-08-25T06:00:00Z',
+        ],
+        [
+            'a layer type that never requests periods keeps the floored end',
+            layer('image', {
+                dataStartTime: '2026-08-01T06:00:00Z',
+                dataEndTime: 'now',
+                interval: 'P1D',
+            }),
+            '2026-08-01T06:00:00Z',
+            '2026-08-25T06:00:00Z',
+        ],
+        [
+            'a sub-hour cadence keeps the floored end',
+            layer('tile', {
+                dataStartTime: '2026-08-25T00:00:00Z',
+                dataEndTime: 'now',
+                interval: 'PT15M',
+            }),
+            '2026-08-25T00:00:00Z',
+            '2026-08-25T15:30:00Z',
+        ],
+        [
+            // The end clamps to the start, whose period is the last one.
+            'an end before the start ends with the start\'s period',
+            layer('tile', {
+                dataStartTime: '2026-08-25T00:00:00Z',
+                dataEndTime: '2026-08-20T00:00:00Z',
+                interval: 'P1D',
+            }),
+            '2026-08-25T00:00:00Z',
+            '2026-08-25T23:59:59Z',
+        ],
+    ])('%s', (_name, config, start, end) => {
+        expect(temporalExtentOf(config, { now: NOW })).toEqual({ start, end })
+    })
+
+    test('an unresolvable end stays null', () => {
+        expect(
+            temporalExtentOf(
+                layer('tile', {
+                    dataStartTime: '2026-08-25T00:00:00Z',
+                    dataEndTime: 'now + P999999999Y',
+                    interval: 'P1D',
+                }),
+                { now: NOW },
+            ),
+        ).toEqual({ start: '2026-08-25T00:00:00Z', end: null })
+    })
+
+    test('a missing layer resolves to a null extent', () => {
+        expect(temporalExtentOf(undefined, { now: NOW })).toEqual({
+            start: null,
+            end: null,
+        })
     })
 })
