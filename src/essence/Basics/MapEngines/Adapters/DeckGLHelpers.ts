@@ -26,6 +26,7 @@ import { compileLegendStyle } from '../../Layers_/LegendStyle'
 import { compileColorBy, resolveFeatureColors } from '../../Layers_/ColorBy'
 import { unpackFeatureProperties } from '../../Layers_/packedProperties'
 import { FLAT_LAYER_PARAMETERS } from './flatLayerParameters'
+import { fetchWithRetry, isRetryableStatus } from './fetchWithRetry'
 
 import type { LatLng, LatLngLike, BoundsLike, PointLike, PaddingLike } from '../types/geometry'
 import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions } from '../types/layers'
@@ -219,7 +220,9 @@ export function isImageTileResponse(response: TileResponseLike): boolean {
 /**
  * Fetches one raster tile, resolving to null for anything that is not an
  * image so an absent tile is drawn as absent rather than handed to the
- * decoder as a texture.
+ * decoder as a texture. A request still turned away for a passing reason
+ * once its retries are spent rejects, so the layer's tile error handler
+ * hears of it rather than it passing for an empty tile.
  *
  * `premultiplyAlpha: 'none'` mirrors the ImageLoader options deck.gl registers
  * for its own tile pipeline, so alpha is composited identically either way.
@@ -229,7 +232,10 @@ async function fetchImageTile(
     signal?: AbortSignal
 ): Promise<ImageBitmap | null> {
     if (!url) return null
-    const response = await fetch(url, signal ? { signal } : undefined)
+    const response = await fetchWithRetry(url, signal ? { signal } : undefined)
+    if (isRetryableStatus(response.status)) {
+        throw new Error(`Tile request turned away (${response.status}): ${url}`)
+    }
     if (!isImageTileResponse(response)) return null
     return await createImageBitmap(await response.blob(), {
         premultiplyAlpha: 'none',

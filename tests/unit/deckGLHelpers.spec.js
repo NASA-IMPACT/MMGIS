@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect, beforeEach, afterEach } from 'vitest'
+import { test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { cacheControlForKey } from '../../scripts/lib/aws-provision.js'
 import {
     resolveLatLng,
@@ -261,6 +261,98 @@ test.describe('DeckGLHelpers', () => {
 
             test('reports tile failures through onTileError', () => {
                 expect(typeof tileLayer().props.onTileError).toBe('function')
+            })
+        })
+
+        test.describe('raster tile requests', () => {
+            const TILE = 'https://example.com/tiles/1/0/0.png'
+            const turnedAway = () => tileResponse(false, 503, 'text/plain')
+            const png = () => ({
+                ...tileResponse(true, 200, 'image/png'),
+                blob: async () => new Blob(['x']),
+            })
+            const getTileData = (signal) =>
+                buildDeckLayer('tile-retry', {
+                    type: 'tile',
+                    url: 'https://example.com/tiles/{z}/{x}/{y}.png',
+                }).props.getTileData({ url: TILE, signal })
+
+            beforeEach(() => {
+                vi.useFakeTimers()
+                vi.stubGlobal('createImageBitmap', vi.fn(async () => 'bitmap'))
+            })
+            afterEach(() => {
+                vi.useRealTimers()
+                vi.unstubAllGlobals()
+            })
+
+            test('a tile turned away once is asked for again and drawn', async () => {
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(turnedAway())
+                    .mockResolvedValueOnce(png())
+                vi.stubGlobal('fetch', fetch)
+                const p = getTileData()
+                await vi.advanceTimersByTimeAsync(1300)
+                expect(await p).toBe('bitmap')
+                expect(fetch).toHaveBeenCalledTimes(2)
+            })
+
+            test('a tile turned away every time rejects once the retries are spent', async () => {
+                const fetch = vi.fn().mockImplementation(async () => turnedAway())
+                vi.stubGlobal('fetch', fetch)
+                let outcome = 'pending'
+                const p = getTileData().then(
+                    () => (outcome = 'resolved'),
+                    (err) => (outcome = err.message)
+                )
+                // The shortest the three waits can be, with no jitter.
+                await vi.advanceTimersByTimeAsync(16999)
+                expect(outcome).toBe('pending')
+                // The longest they can be, with full jitter.
+                await vi.advanceTimersByTimeAsync(3500)
+                await p
+                expect(outcome).toMatch(/503/)
+                expect(fetch).toHaveBeenCalledTimes(4)
+                expect(createImageBitmap).not.toHaveBeenCalled()
+            })
+
+            test('a network failure that persists rejects with that failure', async () => {
+                const err = new TypeError('Failed to fetch')
+                vi.stubGlobal('fetch', vi.fn().mockRejectedValue(err))
+                const settled = expect(getTileData()).rejects.toBe(err)
+                await vi.advanceTimersByTimeAsync(21000)
+                await settled
+            })
+
+            test('a missing tile draws as absent, with no retry and no error', async () => {
+                const fetch = vi.fn().mockResolvedValue(tileResponse(false, 404, 'text/plain'))
+                vi.stubGlobal('fetch', fetch)
+                expect(await getTileData()).toBeNull()
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+            })
+
+            test('a response that is not an image draws as absent, with no retry', async () => {
+                const fetch = vi.fn().mockResolvedValue(tileResponse(true, 200, 'text/html'))
+                vi.stubGlobal('fetch', fetch)
+                expect(await getTileData()).toBeNull()
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+            })
+
+            test('a tile aborted while waiting to retry is not requested again', async () => {
+                const fetch = vi.fn().mockImplementation(async () => turnedAway())
+                vi.stubGlobal('fetch', fetch)
+                const ac = new AbortController()
+                const settled = expect(getTileData(ac.signal)).rejects.toMatchObject({
+                    name: 'AbortError',
+                })
+                await vi.advanceTimersByTimeAsync(500)
+                ac.abort()
+                await settled
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+                expect(fetch).toHaveBeenCalledWith(TILE, { signal: ac.signal })
             })
         })
 
