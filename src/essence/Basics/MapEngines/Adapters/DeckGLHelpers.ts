@@ -220,9 +220,8 @@ export function isImageTileResponse(response: TileResponseLike): boolean {
 /**
  * Fetches one raster tile, resolving to null for anything that is not an
  * image so an absent tile is drawn as absent rather than handed to the
- * decoder as a texture. A request still turned away for a passing reason
- * once its retries are spent rejects, so the layer's tile error handler
- * hears of it rather than it passing for an empty tile.
+ * decoder as a texture. Rejects when the request is still turned away after
+ * its retries, so the layer's tile error handler fires.
  *
  * `premultiplyAlpha: 'none'` mirrors the ImageLoader options deck.gl registers
  * for its own tile pipeline, so alpha is composited identically either way.
@@ -234,7 +233,7 @@ async function fetchImageTile(
     if (!url) return null
     const response = await fetchWithRetry(url, signal ? { signal } : undefined)
     if (isRetryableStatus(response.status)) {
-        throw new Error(`Tile request turned away (${response.status}): ${url}`)
+        throw new Error(`Tile request turned away (${response.status})`)
     }
     if (!isImageTileResponse(response)) return null
     return await createImageBitmap(await response.blob(), {

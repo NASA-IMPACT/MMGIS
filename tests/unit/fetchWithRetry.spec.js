@@ -128,6 +128,37 @@ describe('fetchWithRetry', () => {
         expect(fetch).toHaveBeenCalledTimes(1)
     })
 
+    test('a signal aborted before the first request rejects without waiting', async () => {
+        const fetch = vi.fn(async (url, init) => {
+            if (init.signal.aborted) throw new DOMException('aborted', 'AbortError')
+            return res(503)
+        })
+        vi.stubGlobal('fetch', fetch)
+        const ac = new AbortController()
+        ac.abort()
+        await expect(
+            fetchWithRetry('u', { signal: ac.signal }, NO_JITTER)
+        ).rejects.toMatchObject({ name: 'AbortError' })
+        expect(vi.getTimerCount()).toBe(0)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    test('an abort landing as a retryable response arrives rejects before any wait', async () => {
+        const ac = new AbortController()
+        const fetch = vi.fn(async () => {
+            ac.abort()
+            return res(503)
+        })
+        vi.stubGlobal('fetch', fetch)
+        await expect(
+            fetchWithRetry('u', { signal: ac.signal }, NO_JITTER)
+        ).rejects.toMatchObject({ name: 'AbortError' })
+        expect(vi.getTimerCount()).toBe(0)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
     test('never retries an AbortError from fetch', async () => {
         const abort = new DOMException('aborted', 'AbortError')
         const fetch = vi.fn().mockRejectedValue(abort)

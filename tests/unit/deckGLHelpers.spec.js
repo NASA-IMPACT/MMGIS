@@ -311,7 +311,7 @@ test.describe('DeckGLHelpers', () => {
                 // The longest they can be, with full jitter.
                 await vi.advanceTimersByTimeAsync(3500)
                 await p
-                expect(outcome).toMatch(/503/)
+                expect(outcome).toBe('Tile request turned away (503)')
                 expect(fetch).toHaveBeenCalledTimes(4)
                 expect(createImageBitmap).not.toHaveBeenCalled()
             })
