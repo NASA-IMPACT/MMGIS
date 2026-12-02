@@ -132,7 +132,7 @@ function stateOf(layers, isVisible, hasLayer) {
  * styles while a group's ids come from one, so a group or child with none
  * of its ids in the style is dropped, and a parent with no child left goes
  * with them. A state counts only the ids the style has; a parent's counts
- * every id of its remaining children, so it is mixed when they differ.
+ * every id of its children, so it is mixed when they differ.
  */
 export function basemapGroupStates(groups, isVisible, hasLayer = () => true) {
     return groups
@@ -148,10 +148,7 @@ export function basemapGroupStates(groups, isVisible, hasLayer = () => true) {
                 })
                 .filter(Boolean)
             if (children.length === 0) return null
-            const layers = group.children
-                .filter((child) => children.some((c) => c.id === child.id))
-                .flatMap((child) => child.layers)
-            const state = stateOf(layers, isVisible, hasLayer)
+            const state = stateOf(group.layers, isVisible, hasLayer)
             return { id: group.id, name: group.name, state, children }
         })
         .filter(Boolean)
