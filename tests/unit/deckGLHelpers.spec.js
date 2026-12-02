@@ -443,23 +443,50 @@ test.describe('DeckGLHelpers', () => {
                 expect(context.loadOptions.core.mimeType).toBe('application/x-protobuf')
             })
 
+            // A loader that parses on the calling thread, standing in for
+            // the worker-backed MVTLoader.
+            const byteCountLoader = {
+                id: 'byte-count',
+                name: 'Byte count',
+                module: 'test',
+                version: '1',
+                extensions: ['mvt'],
+                mimeTypes: ['application/x-protobuf'],
+                binary: true,
+                options: {},
+                parse: async (arrayBuffer) => ({ bytes: arrayBuffer.byteLength }),
+            }
+            // A tile request through deck.gl's own default fetch and
+            // loaders.gl, with nothing between them stubbed.
+            const fetchThroughDeck = (signal) =>
+                mvtLayer().props.fetch(TILE, {
+                    ...tileContext(signal),
+                    layer: {
+                        context: { resourceManager: { contains: () => false } },
+                        props: { loaders: [byteCountLoader] },
+                    },
+                })
+
+            test('loaders.gl parses a tile that was turned away once', async () => {
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+                    .mockResolvedValueOnce(new Response('tile', { status: 200 }))
+                vi.stubGlobal('fetch', fetch)
+                const signal = new AbortController().signal
+                const p = fetchThroughDeck(signal)
+                await vi.advanceTimersByTimeAsync(1300)
+                expect(await p).toEqual({ bytes: 4 })
+                expect(fetch).toHaveBeenCalledTimes(2)
+                expect(fetch).toHaveBeenLastCalledWith(TILE, { signal })
+            })
+
             test('a tile turned away every time rejects once the retries are spent', async () => {
-                // deck.gl's own default fetch and loaders.gl, which checks the
-                // response the retrying function hands back.
                 const fetch = vi.fn().mockImplementation(
                     async () => new Response('busy', { status: 503 })
                 )
                 vi.stubGlobal('fetch', fetch)
-                const layer = mvtLayer()
-                const deckLayer = {
-                    context: { resourceManager: { contains: () => false } },
-                    props: { loaders: layer.props.loaders },
-                }
                 const settled = expect(
-                    layer.props.fetch(TILE, {
-                        ...tileContext(new AbortController().signal),
-                        layer: deckLayer,
-                    })
+                    fetchThroughDeck(new AbortController().signal)
                 ).rejects.toThrow('503')
                 await vi.advanceTimersByTimeAsync(21000)
                 await settled

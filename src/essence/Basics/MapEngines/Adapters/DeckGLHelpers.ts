@@ -250,15 +250,12 @@ type MvtLoadOptions = {
 }
 
 /**
- * The MVTLayer `fetch` prop. A tile request (one carrying `mvt` load options)
- * goes through deck.gl's default fetch with a retrying fetch function in
- * `core.fetch`. A fetch options object the caller configured, such as
- * headers, becomes that function's request init; a fetch function the caller
- * configured is left to deck.gl. Any other request, such as the TileJSON,
- * goes through the default untouched.
+ * The MVTLayer `fetch` prop: tile requests reach deck.gl's default fetch with
+ * a retrying fetch function that takes a caller's fetch options as its init.
+ * The TileJSON and a caller's own fetch function pass through untouched.
  */
 const mvtFetch: DeckFetch = (url, context) => {
-    // Looked up on each call, so it is the default deck.gl defines at the time.
+    // Read on each call so a test spy on `defaultProps.fetch.value` is seen.
     const defaultFetch = (
         Layer.defaultProps as unknown as { fetch: { value: DeckFetch } }
     ).fetch.value
@@ -280,7 +277,7 @@ const mvtFetch: DeckFetch = (url, context) => {
                 fetch: (tileUrl: string) =>
                     fetchWithRetry(tileUrl, {
                         ...(configured as RequestInit | undefined),
-                        ...(signal ? { signal: signal as AbortSignal } : {}),
+                        signal: signal as AbortSignal | undefined,
                     }),
             },
         },
