@@ -124,16 +124,22 @@ var colorFilterExtension = {
     _refreshTileUrl: function (tile, url) {
         //use a image in background, so that only replace the actual tile, once image is loaded in cache!
         let img = new Image()
-        img.onload = function (e) {
-            L.Util.requestAnimFrame(function () {
+        // Announced with Leaflet's own tile events, so a tile being swapped
+        // reads as loading to whatever follows the layer's tiles.
+        const event = { tile: tile.el, coords: tile.coords }
+        img.onload = (e) => {
+            L.Util.requestAnimFrame(() => {
                 tile.el.src = url
                 tile.el.style.opacity = 1
+                this.fire('tileload', event)
             })
         }
-        img.onerror = function (e) {
+        img.onerror = (e) => {
+            this.fire('tileerror', { ...event, error: e })
             tile.el.src = F_.getBase64Transparent256Tile()
             tile.el.style.opacity = 0
         }
+        this.fire('tileloadstart', event)
         img.src = url
     },
     refresh: function (newUrl, force, updateOptions) {

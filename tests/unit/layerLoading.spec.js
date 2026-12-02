@@ -398,6 +398,43 @@ describe('trackLeafletLoading', () => {
         expect(changes()).toEqual([])
     })
 
+    test('a time step that swaps the tiles in place is a loading spell', async () => {
+        await import(
+            '../../src/essence/Basics/Layers_/leaflet-tilelayer-middleware.js'
+        )
+        // The swap loads each tile through a background image first.
+        const swaps = []
+        vi.stubGlobal(
+            'Image',
+            class {
+                set src(_url) {
+                    swaps.push(this)
+                }
+            }
+        )
+        layer = L.tileLayer.colorFilter(
+            'https://example.com/{time}/{z}/{x}/{y}.png',
+            { time: 'a' }
+        )
+        layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+        trackLeafletLoading(layer, map, () => track(ALPHA))
+        layer.addTo(map)
+        landTiles()
+        emitted.length = 0
+
+        layer.refresh(null, false, { time: 'b' })
+        expect(swaps.length).toBeGreaterThan(1)
+        expect(changes()).toEqual([LOADING])
+
+        const [failed, ...loaded] = swaps
+        failed.onerror()
+        loaded.forEach((image) => image.onload())
+        // The swap itself waits for the next animation frame.
+        vi.advanceTimersByTime(50)
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING, IDLE])
+    })
+
     test('stops listening to the map once the layer is off it', () => {
         layer.addTo(map)
         map.removeLayer(layer)
