@@ -14,6 +14,7 @@ import { ColorRampPicker } from '../ColorRampPicker/ColorRampPicker'
 import { FloatingPopover } from '../../FloatingPopover'
 import { PopoverMenu, type PopoverMenuItem } from '../PopoverMenu'
 import { DataCoverageWarning } from '../DataCoverageWarning/DataCoverageWarning'
+import { LayerLoadingIndicator } from '../LayerLoadingIndicator/LayerLoadingIndicator'
 import type { Layer } from '../../types'
 import { formatRun, runAge, formatLead } from '../../utils/forecast'
 
@@ -90,6 +91,7 @@ export function LayerLegend({
         cog,
         categoricalStops,
         outOfDataRange,
+        loading,
         analysisSupported,
         forecast,
     } = layer
@@ -351,8 +353,13 @@ export function LayerLegend({
                         onChange={handleVisibilityToggle}
                     />
                 </div>
-                <span className="blocks-layer-legend__title" title={title}>
-                    {title}
+                <span className="blocks-layer-legend__title-group">
+                    <span className="blocks-layer-legend__title" title={title}>
+                        {title}
+                    </span>
+                    {isVisible && loading === true && (
+                        <LayerLoadingIndicator layerTitle={title} />
+                    )}
                 </span>
                 <div className="blocks-layer-legend__actions">
                     <button
