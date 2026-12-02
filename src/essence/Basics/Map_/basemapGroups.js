@@ -86,14 +86,33 @@ function parseGroup(entry) {
     }
 }
 
+/** No value set: missing, null, or the `{}` Configure stores when unset. */
+const isUnset = (config) =>
+    config == null ||
+    (typeof config === 'object' && Object.keys(config).length === 0)
+
+/** A value that is not a list of groups, other than an unset one. */
+function warnNotAList(config) {
+    if (Array.isArray(config.groups)) {
+        warn('Expected a list of groups, got an object; put the list itself in the field, not { "groups": [...] }.')
+        return
+    }
+    const type = typeof config === 'object' ? 'an object' : `a ${typeof config}`
+    warn(`Expected a list of groups, got ${type}; no groups are shown.`)
+}
+
 /**
  * The config value as a list of groups. A group's `id` is its name; a
  * child's is `<parent>/<child>`. Every id is unique: a group whose id an
  * earlier one already uses is skipped, as is a repeated child name.
- * Anything but an array (Configure stores `{}` when unset) gives no groups.
+ * Anything but an array gives no groups; an unset value (missing, null, or
+ * the `{}` Configure stores) says nothing, any other is warned about.
  */
 export function parseBasemapGroups(config) {
-    if (!Array.isArray(config)) return []
+    if (!Array.isArray(config)) {
+        if (!isUnset(config)) warnNotAList(config)
+        return []
+    }
     const seen = new Set()
     return config.map(parseGroup).filter((group) => {
         if (!group) return false

@@ -19,9 +19,35 @@ const stateOf = (groups, id) => groups.find((g) => g.id === id)?.state
 afterEach(() => vi.restoreAllMocks())
 
 describe('parseBasemapGroups', () => {
-    test('anything but an array gives no groups', () => {
+    test('an unset value gives no groups and no warning', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         expect(parseBasemapGroups(undefined)).toEqual([])
+        expect(parseBasemapGroups(null)).toEqual([])
         expect(parseBasemapGroups({})).toEqual([])
+        expect(parseBasemapGroups([])).toEqual([])
+        expect(warn).not.toHaveBeenCalled()
+    })
+
+    // Configure's json field opens on `{}`, which invites wrapping the list
+    // in an object; any value that is not a list would otherwise show no
+    // checkboxes and say nothing.
+    test('a value that is not a list gives no groups, with a warning', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        expect(parseBasemapGroups({ groups: CONFIG })).toEqual([])
+        expect(warn).toHaveBeenLastCalledWith(
+            '[msv.basemap.groups] Expected a list of groups, got an object; put the list itself in the field, not { "groups": [...] }.'
+        )
+        expect(parseBasemapGroups({ name: 'Labels' })).toEqual([])
+        expect(warn).toHaveBeenLastCalledWith(
+            '[msv.basemap.groups] Expected a list of groups, got an object; no groups are shown.'
+        )
+        expect(parseBasemapGroups('Labels')).toEqual([])
+        expect(warn).toHaveBeenLastCalledWith(
+            '[msv.basemap.groups] Expected a list of groups, got a string; no groups are shown.'
+        )
+        expect(parseBasemapGroups(5)).toEqual([])
+        expect(parseBasemapGroups(true)).toEqual([])
+        expect(warn).toHaveBeenCalledTimes(5)
     })
 
     test('a group is found by its name', () => {
