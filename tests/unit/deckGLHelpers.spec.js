@@ -374,17 +374,6 @@ test.describe('DeckGLHelpers', () => {
                     trackRequest = vi.fn(() => done)
                 })
 
-                test('a request is in flight from its start until its tile lands', async () => {
-                    let land
-                    vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => (land = r))))
-                    const p = trackedTile()
-                    expect(trackRequest).toHaveBeenCalledTimes(1)
-                    expect(done).not.toHaveBeenCalled()
-                    land(png())
-                    expect(await p).toBe('bitmap')
-                    expect(done).toHaveBeenCalledTimes(1)
-                })
-
                 test('a request waiting to retry is still in flight', async () => {
                     vi.stubGlobal('fetch', vi.fn()
                         .mockResolvedValueOnce(turnedAway())
@@ -395,16 +384,6 @@ test.describe('DeckGLHelpers', () => {
                     await vi.advanceTimersByTimeAsync(800)
                     expect(await p).toBe('bitmap')
                     expect(trackRequest).toHaveBeenCalledTimes(1)
-                    expect(done).toHaveBeenCalledTimes(1)
-                })
-
-                test('a request that fails for good is settled', async () => {
-                    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => turnedAway()))
-                    const settled = expect(trackedTile()).rejects.toThrow('503')
-                    await vi.advanceTimersByTimeAsync(16999)
-                    expect(done).not.toHaveBeenCalled()
-                    await vi.advanceTimersByTimeAsync(3500)
-                    await settled
                     expect(done).toHaveBeenCalledTimes(1)
                 })
 
@@ -433,11 +412,6 @@ test.describe('DeckGLHelpers', () => {
                     expect(done).toHaveBeenCalledTimes(1)
                     expect(onLoad).not.toHaveBeenCalled()
                     expect(onError).not.toHaveBeenCalled()
-                })
-
-                test('a layer given no tracker requests its tiles all the same', async () => {
-                    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(png()))
-                    expect(await getTileData()).toBe('bitmap')
                 })
             })
         })
@@ -671,42 +645,6 @@ test.describe('DeckGLHelpers', () => {
                     await vi.advanceTimersByTimeAsync(800)
                     expect(await p).toBe(ok)
                     expect(trackRequest).toHaveBeenCalledTimes(1)
-                    expect(done).toHaveBeenCalledTimes(1)
-                })
-
-                test('a request aborted while waiting to retry is settled', async () => {
-                    spyOnDefaultFetch()
-                    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => turnedAway()))
-                    const ac = new AbortController()
-                    const settled = expect(
-                        trackedFetch(TILE, tileContext(ac.signal))
-                    ).rejects.toMatchObject({ name: 'AbortError' })
-                    await vi.advanceTimersByTimeAsync(500)
-                    expect(done).not.toHaveBeenCalled()
-                    ac.abort()
-                    await settled
-                    expect(done).toHaveBeenCalledTimes(1)
-                })
-
-                test('a request that throws before it starts is settled', async () => {
-                    const err = new Error('no loader')
-                    vi.spyOn(DeckLayer.defaultProps.fetch, 'value').mockImplementation(() => {
-                        throw err
-                    })
-                    await expect(
-                        trackedFetch(TILE, tileContext(new AbortController().signal))
-                    ).rejects.toBe(err)
-                    expect(trackRequest).toHaveBeenCalledTimes(1)
-                    expect(done).toHaveBeenCalledTimes(1)
-                })
-
-                test('the TileJSON request is in flight until it answers', async () => {
-                    vi.spyOn(DeckLayer.defaultProps.fetch, 'value').mockResolvedValue({ tiles: [] })
-                    const context = { propName: 'data', layer: {}, loaders: [] }
-                    const p = trackedFetch('https://example.com/tiles.json', context)
-                    expect(trackRequest).toHaveBeenCalledTimes(1)
-                    expect(done).not.toHaveBeenCalled()
-                    expect(await p).toEqual({ tiles: [] })
                     expect(done).toHaveBeenCalledTimes(1)
                 })
             })

@@ -65,10 +65,14 @@ import $ from 'jquery'
 // Provider cleanup functions for re-initialization
 let _providerCleanups = []
 
-// Layer name -> { count } of tile requests in flight. A layer's removal drops
-// its record, so requests from before it cannot count against a layer added
-// back under the same name.
+// Layer name -> { count, idleTimer } for its tile requests in flight. A
+// layer's removal drops its record, so requests from before it cannot count
+// against a layer added back under the same name.
 const layerRequests = {}
+// How long a layer with no requests left still reads as loading. An engine
+// that aborts one set of tiles issues the next a moment later, and the gap
+// between them is not the layer going idle.
+const LOADING_IDLE_GRACE_MS = 100
 
 // Resolved at call time so an open-ended "now" is fresh on every ask.
 // `interval` is the layer's parsed `time.interval` (a Duration), or null
@@ -2730,24 +2734,28 @@ const L_ = {
                 message,
             })
     },
-    // Marks one tile request for a layer as started and returns the function
-    // that marks it settled; calling that again does nothing. The layer reads
-    // as loading while any are outstanding, and 'layers:loadingChanged' is
-    // broadcast only when that flips. A settle that arrives after the layer
-    // was removed changes nothing.
+    // Marks one tile request for a layer as started and returns the idempotent
+    // function that marks it settled. 'layers:loadingChanged' is broadcast
+    // when the layer starts loading and when it has had none outstanding for
+    // LOADING_IDLE_GRACE_MS.
     trackLayerRequest: function (name) {
-        const requests = (layerRequests[name] ??= { count: 0 })
+        const requests = (layerRequests[name] ??= { count: 0, idleTimer: null })
         requests.count += 1
-        if (requests.count === 1) L_._setLayerLoading(name, true)
+        if (requests.idleTimer != null) {
+            clearTimeout(requests.idleTimer)
+            requests.idleTimer = null
+        } else if (requests.count === 1) L_._setLayerLoading(name, true)
         let settled = false
         return function () {
-            if (settled) return
+            // A layer removed since, even one added back, is not this one.
+            if (settled || layerRequests[name] !== requests) return
             settled = true
-            if (layerRequests[name] !== requests) return
             requests.count -= 1
             if (requests.count > 0) return
-            delete layerRequests[name]
-            L_._setLayerLoading(name, false)
+            requests.idleTimer = setTimeout(() => {
+                delete layerRequests[name]
+                L_._setLayerLoading(name, false)
+            }, LOADING_IDLE_GRACE_MS)
         }
     },
     _setLayerLoading: function (name, loading) {
@@ -4488,6 +4496,7 @@ const L_ = {
                 delete L_.layers.coverageHidden[layerUUID]
                 // Requests still out are forgotten, so their settles count
                 // for nothing; subscribers hear the layer go idle.
+                clearTimeout(layerRequests[layerUUID]?.idleTimer)
                 delete layerRequests[layerUUID]
                 if (L_.layers.loading[layerUUID])
                     L_._setLayerLoading(layerUUID, false)

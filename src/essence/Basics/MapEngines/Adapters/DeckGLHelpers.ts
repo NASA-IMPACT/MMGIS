@@ -29,7 +29,7 @@ import { FLAT_LAYER_PARAMETERS } from './flatLayerParameters'
 import { fetchWithRetry, isRetryableStatus } from './fetchWithRetry'
 
 import type { LatLng, LatLngLike, BoundsLike, PointLike, PaddingLike } from '../types/geometry'
-import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions } from '../types/layers'
+import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions, TrackRequest } from '../types/layers'
 import type { FeaturePickResult } from '../types/events'
 import { toCanonicalLayerType } from '../types/engine'
 
@@ -247,7 +247,7 @@ async function fetchImageTile(
  * which spans any retry waits inside it.
  */
 function tracked<T>(
-    trackRequest: (() => () => void) | undefined,
+    trackRequest: TrackRequest | undefined,
     request: () => T | Promise<T>
 ): T | Promise<T> {
     if (!trackRequest) return request()

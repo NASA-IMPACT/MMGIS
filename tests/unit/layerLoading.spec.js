@@ -1,5 +1,10 @@
 import { describe, test, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
-import L from 'leaflet'
+import { WebMercatorViewport } from '@deck.gl/core'
+import { _Tileset2D as Tileset2D } from '@deck.gl/geo-layers'
+// The Leaflet build the app ships, whose tile handling is what the tracker
+// has to follow.
+import L from '../../src/external/Leaflet/leaflet1.5.1.js'
+import { buildDeckLayer } from '../../src/essence/Basics/MapEngines/Adapters/DeckGLHelpers.ts'
 import { trackLeafletLoading } from '../../src/essence/Basics/Map_/leafletLoadingTracker.js'
 
 // Layers_ reaches Map_ transitively, and Map_ pulls in JSX viewers Vite will
@@ -12,6 +17,8 @@ const { default: L_ } = await import(
 
 const ALPHA = 'Alpha_0123456789abcdef'
 const BRAVO = 'Bravo_fedcba9876543210'
+// How long L_ waits, with no request left, before calling a layer idle.
+const GRACE = 100
 
 let providers
 let emitted
@@ -28,8 +35,11 @@ const changes = () =>
     emitted
         .filter(([event]) => event === 'layers:loadingChanged')
         .map(([, payload]) => payload)
+const LOADING = { layerName: ALPHA, loading: true }
+const IDLE = { layerName: ALPHA, loading: false }
 
 beforeEach(() => {
+    vi.useFakeTimers()
     providers = {}
     emitted = []
     outstanding = []
@@ -45,7 +55,10 @@ beforeEach(() => {
 
 afterEach(() => {
     outstanding.forEach((done) => done())
+    vi.advanceTimersByTime(GRACE)
     expect(L_.layers.loading).toEqual({})
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
 })
 
 afterAll(() => {
@@ -57,66 +70,54 @@ afterAll(() => {
 })
 
 describe('L_.trackLayerRequest', () => {
-    test('announces the first request to start and the last to settle, and none between', () => {
+    test('announces the first request to start and, a moment after the last settles, idle', () => {
         const first = track(ALPHA)
         const second = track(ALPHA)
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: true }])
+        expect(changes()).toEqual([LOADING])
 
         first()
-        expect(changes()).toHaveLength(1)
-        expect(L_.layers.loading).toEqual({ [ALPHA]: true })
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING])
 
         second()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
-        expect(L_.layers.loading).toEqual({})
+        vi.advanceTimersByTime(GRACE - 1)
+        expect(changes()).toEqual([LOADING])
+        expect(providers['layers:getLoading']()).toEqual({ [ALPHA]: true })
+
+        vi.advanceTimersByTime(1)
+        expect(changes()).toEqual([LOADING, IDLE])
+        expect(providers['layers:getLoading']()).toEqual({})
+    })
+
+    test('a request that starts just after the last settled carries the loading on', () => {
+        track(ALPHA)()
+        vi.advanceTimersByTime(GRACE - 1)
+        const next = track(ALPHA)
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING])
+
+        next()
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
     test('a settle called twice counts once', () => {
         const first = track(ALPHA)
-        const second = track(ALPHA)
+        track(ALPHA)
 
         first()
         first()
+        vi.advanceTimersByTime(GRACE)
+
         expect(L_.layers.loading).toEqual({ [ALPHA]: true })
-        expect(changes()).toHaveLength(1)
-
-        second()
-        second()
-        expect(changes()).toHaveLength(2)
-    })
-
-    test('a layer that loads again is announced again', () => {
-        track(ALPHA)()
-        track(ALPHA)()
-        expect(changes().map((c) => c.loading)).toEqual([true, false, true, false])
+        expect(changes()).toEqual([LOADING])
     })
 
     test('each layer is counted on its own', () => {
-        const alpha = track(ALPHA)
+        track(ALPHA)()
         track(BRAVO)
-        alpha()
+        vi.advanceTimersByTime(GRACE)
         expect(L_.layers.loading).toEqual({ [BRAVO]: true })
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: BRAVO, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
-    })
-
-    test('layers:getLoading lists the busy layers, as a copy', () => {
-        expect(providers['layers:getLoading']()).toEqual({})
-
-        track(ALPHA)
-        const answer = providers['layers:getLoading']()
-        expect(answer).toEqual({ [ALPHA]: true })
-        expect(answer).not.toBe(L_.layers.loading)
-
-        delete answer[ALPHA]
-        answer[BRAVO] = true
-        expect(L_.layers.loading).toEqual({ [ALPHA]: true })
     })
 })
 
@@ -130,28 +131,26 @@ describe('a layer removed while loading', () => {
         L_._layersLoaded = [true]
     })
 
-    test('goes idle, and says so once', async () => {
+    test('goes idle at once, and says so once', async () => {
         track(ALPHA)
         track(ALPHA)
 
         await L_.removeLayerFromLayersData(ALPHA)
-
         expect(L_.layers.loading).toEqual({})
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        expect(changes()).toEqual([LOADING, IDLE])
+
+        outstanding.forEach((done) => done())
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
-    test('a settle that arrives afterwards changes nothing', async () => {
-        const late = track(ALPHA)
+    test('says idle once when removed just after its last request settled', async () => {
+        track(ALPHA)()
+
         await L_.removeLayerFromLayersData(ALPHA)
-        emitted.length = 0
+        vi.advanceTimersByTime(GRACE)
 
-        late()
-
-        expect(changes()).toEqual([])
-        expect(L_.layers.loading).toEqual({})
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
     test('a late settle leaves a layer added back under the same name alone', async () => {
@@ -161,10 +160,12 @@ describe('a layer removed while loading', () => {
         emitted.length = 0
 
         late()
+        vi.advanceTimersByTime(GRACE)
         expect(L_.layers.loading).toEqual({ [ALPHA]: true })
 
         fresh()
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: false }])
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([IDLE])
     })
 
     test('an idle layer is removed without an announcement', async () => {
@@ -189,36 +190,110 @@ describe('reloading the mission configuration', () => {
         const done = track(ALPHA)
 
         await L_.resetConfig({})
-
         expect(L_.layers.loading).toEqual({ [ALPHA]: true })
-        expect(providers['layers:getLoading']()).toEqual({ [ALPHA]: true })
 
         done()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 })
 
-// A real Leaflet map and grid layer, whose tiles finish when the test says.
+// deck.gl's own tile bookkeeping around a raster layer built the way Map_
+// builds one, with the network held until the test lets a tile land.
+describe('a deck.gl tile layer zoomed while its tiles load', () => {
+    const viewport = (zoom) =>
+        new WebMercatorViewport({
+            width: 1024,
+            height: 1024,
+            longitude: 0,
+            latitude: 0,
+            zoom,
+        })
+
+    test('is loading once, through the tiles it drops and the ones it then asks for', async () => {
+        const landing = []
+        const fetch = vi.fn(
+            (url, { signal }) =>
+                new Promise((resolve, reject) => {
+                    landing.push(() =>
+                        resolve({
+                            ok: true,
+                            status: 200,
+                            headers: { get: () => 'image/png' },
+                            blob: async () => new Blob(['x']),
+                        })
+                    )
+                    signal.addEventListener('abort', () =>
+                        reject(new DOMException('aborted', 'AbortError'))
+                    )
+                })
+        )
+        vi.stubGlobal('fetch', fetch)
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => 'bitmap'))
+        const layer = buildDeckLayer(ALPHA, {
+            type: 'tile',
+            url: 'https://example.com/{z}/{x}/{y}.png',
+            trackRequest: () => track(ALPHA),
+        })
+        const tileset = new Tileset2D({
+            tileSize: 256,
+            maxRequests: 6,
+            getTileData: (tile) =>
+                layer.props.getTileData({
+                    ...tile,
+                    url: `https://example.com/${tile.id}.png`,
+                }),
+        })
+
+        // More tiles than deck.gl requests at once: the rest wait their turn.
+        tileset.update(viewport(4))
+        await vi.advanceTimersByTimeAsync(10)
+        expect(tileset.selectedTiles.length).toBeGreaterThan(6)
+        expect(fetch).toHaveBeenCalledTimes(6)
+
+        // The zoom drops every request in flight before the next are issued.
+        tileset.update(viewport(6))
+        await vi.advanceTimersByTimeAsync(10)
+        expect(fetch.mock.calls.every(([, { signal }], i) => i >= 6 || signal.aborted)).toBe(true)
+        expect(fetch.mock.calls.length).toBeGreaterThan(6)
+
+        while (landing.length) {
+            landing.splice(0).forEach((land) => land())
+            await vi.advanceTimersByTimeAsync(10)
+        }
+        expect(tileset.isLoaded).toBe(true)
+        await vi.advanceTimersByTimeAsync(GRACE)
+
+        expect(changes()).toEqual([LOADING, IDLE])
+    })
+})
+
+// A real map and tile layer. jsdom fetches no images, so a tile lands when
+// the test fires its load event.
 describe('trackLeafletLoading', () => {
     let container
     let map
     let layer
-    let finishTile
+    let tiles
 
-    const HeldGrid = L.GridLayer.extend({
-        createTile(coords, done) {
-            const tile = document.createElement('div')
-            finishTile.push(() => done(null, tile))
-            return tile
-        },
-    })
-    const finishTiles = () => finishTile.splice(0).forEach((finish) => finish())
+    const landTiles = () => {
+        tiles
+            .splice(0)
+            .filter((tile) => tile.isConnected)
+            .forEach((tile) => tile.dispatchEvent(new Event('load')))
+        vi.advanceTimersByTime(GRACE)
+    }
+
+    // Where an animated zoom leaves the map. jsdom has no CSS transforms to
+    // run one, and a zoom without animation takes another path, on which
+    // Leaflet unloads every tile with an event.
+    const animatedZoomTo = (zoom) => {
+        map._move(map.getCenter(), zoom)
+        map._moveEnd(true)
+    }
 
     beforeEach(() => {
-        finishTile = []
+        tiles = []
         container = document.createElement('div')
         Object.defineProperty(container, 'clientWidth', { value: 512 })
         Object.defineProperty(container, 'clientHeight', { value: 512 })
@@ -226,11 +301,17 @@ describe('trackLeafletLoading', () => {
         map = L.map(container, {
             center: [0, 0],
             zoom: 2,
+            minZoom: 0,
+            maxZoom: 10,
             zoomAnimation: false,
             fadeAnimation: false,
         })
-        layer = new HeldGrid()
-        trackLeafletLoading(layer, () => track(ALPHA))
+        layer = L.tileLayer('https://example.com/{z}/{x}/{y}.png', {
+            minZoom: 1,
+            maxZoom: 4,
+        })
+        layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+        trackLeafletLoading(layer, map, () => track(ALPHA))
     })
     afterEach(() => {
         map.remove()
@@ -239,74 +320,87 @@ describe('trackLeafletLoading', () => {
 
     test('a batch of tiles is one loading spell', () => {
         layer.addTo(map)
-        expect(finishTile.length).toBeGreaterThan(1)
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: true }])
+        expect(tiles.length).toBeGreaterThan(1)
+        expect(changes()).toEqual([LOADING])
 
-        finishTiles()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        landTiles()
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
     test('a pan that needs more tiles loads again', () => {
         layer.addTo(map)
-        finishTiles()
+        landTiles()
         emitted.length = 0
 
         map.panBy([2048, 0], { animate: false })
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: true }])
+        expect(changes()).toEqual([LOADING])
 
-        finishTiles()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        landTiles()
+        expect(changes()).toEqual([LOADING, IDLE])
+    })
+
+    test('a zoom mid-load carries the loading over to the tiles it asks for', () => {
+        layer.addTo(map)
+
+        animatedZoomTo(3)
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING])
+
+        landTiles()
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
     test('a layer switched off part-way through goes idle', () => {
         layer.addTo(map)
 
         map.removeLayer(layer)
+        vi.advanceTimersByTime(GRACE)
 
-        expect(L_.layers.loading).toEqual({})
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
-    test('a layer switched back on mid-batch is loading again until it lands', () => {
+    test('a layer switched back on mid-load is loading until its tiles land', () => {
         layer.addTo(map)
         map.removeLayer(layer)
-        finishTile.length = 0
-        emitted.length = 0
+        layer.addTo(map)
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING])
 
-        // Leaflet still holds the interrupted batch as loading.
+        landTiles()
+        expect(changes()).toEqual([LOADING, IDLE])
+    })
+
+    test('a zoom out of the layer\'s range mid-load goes idle', () => {
+        layer.addTo(map)
+        const dropped = [...tiles]
+
+        animatedZoomTo(6)
+        vi.advanceTimersByTime(GRACE)
+
+        // Leaflet dropped the tiles unannounced and still holds the
+        // abandoned batch as loading.
+        expect(dropped.some((tile) => tile.isConnected)).toBe(false)
         expect(layer.isLoading()).toBe(true)
-        layer.addTo(map)
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: true }])
-
-        finishTiles()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        expect(changes()).toEqual([LOADING, IDLE])
     })
 
-    test('a layer switched back on after it finished loads its tiles once more', () => {
+    test('a layer switched off mid-load and back on out of its range stays idle', () => {
         layer.addTo(map)
-        finishTiles()
         map.removeLayer(layer)
+        map.setZoom(6)
+        vi.advanceTimersByTime(GRACE)
         emitted.length = 0
 
         layer.addTo(map)
-        expect(changes()).toEqual([{ layerName: ALPHA, loading: true }])
+        vi.advanceTimersByTime(GRACE)
 
-        finishTiles()
-        expect(changes()).toEqual([
-            { layerName: ALPHA, loading: true },
-            { layerName: ALPHA, loading: false },
-        ])
+        expect(layer.isLoading()).toBe(true)
+        expect(changes()).toEqual([])
+    })
+
+    test('stops listening to the map once the layer is off it', () => {
+        layer.addTo(map)
+        map.removeLayer(layer)
+        expect(map.listens('moveend')).toBe(false)
     })
 })

@@ -894,8 +894,9 @@ function queryRenderedFeaturesAt(engine, latlng, radius, layers) {
 
 /**
  * The request tracker a tile layer's builder hands its engine, so the layer
- * reads as loading while its tiles are in flight. Main map only: a comparison
- * map's requests leave the layer idle.
+ * reads as loading while its tiles are in flight. Only for a layer built for
+ * the main map: one built for another map, such as the offscreen map an
+ * animation export draws on, gets none.
  */
 function layerRequestTracker(layerObj, ctx) {
     if (ctx.default !== true) return undefined
@@ -1754,7 +1755,11 @@ async function makeTileLayer(layerObj, mapContext = null) {
             maxNativeZoom: parseInt(layerObj.maxNativeZoom),
             maxZoom: parseInt(layerObj.maxZoom),
             tileElevation,
-            trackRequest: layerRequestTracker(layerObj, ctx),
+            // A WMS layer requests whole images, not tiles, and tracks none.
+            trackRequest:
+                tileFormat === 'wms'
+                    ? undefined
+                    : layerRequestTracker(layerObj, ctx),
             nativeOptions:
                 tileFormat === 'wms'
                     ? {
@@ -1907,7 +1912,11 @@ async function makeTileLayer(layerObj, mapContext = null) {
     // After the handlers above, whose off() calls would drop these.
     const trackRequest = layerRequestTracker(layerObj, ctx)
     if (trackRequest)
-        trackLeafletLoading(ctx.layerRegistry.layer[layerObj.name], trackRequest)
+        trackLeafletLoading(
+            ctx.layerRegistry.layer[layerObj.name],
+            ctx.map,
+            trackRequest
+        )
     allLayersLoaded()
 }
 
@@ -2139,7 +2148,7 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
 
     const trackRequest = layerRequestTracker(layerObj, ctx)
     if (trackRequest)
-        trackLeafletLoading(L_.layers.layer[layerObj.name], trackRequest)
+        trackLeafletLoading(L_.layers.layer[layerObj.name], ctx.map, trackRequest)
 
     L_.setLayerOpacity(layerObj.name, L_.layers.opacity[layerObj.name])
 
