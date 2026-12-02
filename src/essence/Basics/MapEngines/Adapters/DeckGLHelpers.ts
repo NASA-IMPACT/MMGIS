@@ -714,6 +714,39 @@ export function restyleDeckLayer(
 }
 
 /**
+ * A copy of a tile, WMS or vector tile layer from {@link buildDeckLayer} that
+ * fetches what it shows again, with `props` applied. deck.gl keeps a tile
+ * whose request failed as loaded and fetches nothing while the layer's URL is
+ * unchanged; a changed `getTileData` trigger makes it reload them all.
+ */
+export function refetchDeckTiles(
+    layer: Layer,
+    props: Record<string, unknown> = {}
+): Layer {
+    // A WMS layer holds one image rather than tiles and reads no trigger. It
+    // asks for its image again when handed a source it has not seen.
+    if (layer instanceof WMSLayer && typeof props.data === 'string') {
+        const { base, wmsParameters, vendorParameters } = parseWmsUrl(props.data)
+        return layer.clone({
+            ...props,
+            data: new WMSImageSource(base, {
+                wms: { wmsParameters, vendorParameters },
+            } as ConstructorParameters<typeof WMSImageSource>[1]),
+        } as Record<string, unknown>) as Layer
+    }
+    const triggers = (
+        layer.props as { updateTriggers?: { getTileData?: number } }
+    ).updateTriggers
+    return layer.clone({
+        ...props,
+        updateTriggers: {
+            ...triggers,
+            getTileData: (triggers?.getTileData ?? 0) + 1,
+        },
+    } as Record<string, unknown>) as Layer
+}
+
+/**
  * Construct a deck.gl layer from a {@link LayerOptions} spec.
  * Supports `'tile'` (TileLayer + BitmapLayer, or WMSLayer when tileformat is
  * 'wms'), `'vector'` (GeoJsonLayer), and `'pointcloud'` (PointCloudLayer).

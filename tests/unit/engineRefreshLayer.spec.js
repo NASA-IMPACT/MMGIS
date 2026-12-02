@@ -1,6 +1,9 @@
 import { describe, test, expect, vi } from 'vitest'
+import { WebMercatorViewport } from '@deck.gl/core'
+import { _Tileset2D as Tileset2D } from '@deck.gl/geo-layers'
 import LeafletAdapter from '../../src/essence/Basics/MapEngines/Adapters/LeafletAdapter.ts'
 import DeckGLAdapter from '../../src/essence/Basics/MapEngines/Adapters/DeckGLAdapter.ts'
+import { refetchDeckTiles } from '../../src/essence/Basics/MapEngines/Adapters/DeckGLHelpers.ts'
 import { compileTileUrl } from '../../src/essence/Basics/Layers_/tileUrlUtils.ts'
 
 /**
@@ -140,7 +143,9 @@ const makeTileRefresher = () => (layer, ctx) => {
     if (ctx.url == null) return
     const compiled = compileTileUrl(ctx.url, ctx.tileOptions ?? {})
     if (!compiled) return
-    return layer.clone({ data: compiled })
+    return ctx.force === true
+        ? refetchDeckTiles(layer, { data: compiled })
+        : layer.clone({ data: compiled })
 }
 
 describe('the plain deck tile refresher', () => {
@@ -162,6 +167,66 @@ describe('the plain deck tile refresher', () => {
         const data = adapter.getLayers().find((l) => l.id === 'l1').props.data
         expect(data).not.toContain('{time}')
         expect(data).toContain('2024-01-01T00:00:00Z')
+    })
+
+    // deck.gl reloads a tile layer's tiles when its getTileData trigger
+    // changes, which is the only way to refetch under an unchanged URL.
+    test('a forced refresh changes the getTileData trigger each time', () => {
+        const adapter = new DeckGLAdapter()
+        adapter.addLayer(
+            makeDeckLayer('l1', { data: 'old', updateTriggers: { other: 'kept' } })
+        )
+        adapter.setLayerRefresher('l1', makeTileRefresher())
+        const triggers = () =>
+            adapter.getLayers().find((l) => l.id === 'l1').props.updateTriggers
+        const url = 'https://x/{z}/{x}/{y}.png'
+
+        adapter.refreshLayer('l1', { url })
+        expect(triggers()).toEqual({ other: 'kept' })
+
+        adapter.refreshLayer('l1', { url, force: true })
+        const once = triggers()
+        expect(once.other).toBe('kept')
+        expect(once.getTileData).toBeDefined()
+
+        adapter.refreshLayer('l1', { url, force: true })
+        expect(triggers().getTileData).not.toEqual(once.getTileData)
+    })
+
+    // What that reload means for a tile deck.gl holds as failed: it counts
+    // as loaded, and is asked for again only when the tileset reloads.
+    test('a deck.gl tileset fetches a failed tile again only when told to reload', async () => {
+        vi.useFakeTimers()
+        let down = true
+        const getTileData = vi.fn(async () => {
+            if (down) throw new Error('turned away (503)')
+            return 'image'
+        })
+        const tileset = new Tileset2D({ tileSize: 256, getTileData, onTileError: () => {} })
+        const viewport = new WebMercatorViewport({
+            width: 256,
+            height: 256,
+            longitude: 0,
+            latitude: 0,
+            zoom: 0,
+        })
+
+        tileset.update(viewport)
+        await vi.advanceTimersByTimeAsync(10)
+        const requested = getTileData.mock.calls.length
+        expect(requested).toBeGreaterThan(0)
+        expect(tileset.isLoaded).toBe(true)
+
+        down = false
+        tileset.update(viewport)
+        await vi.advanceTimersByTimeAsync(10)
+        expect(getTileData).toHaveBeenCalledTimes(requested)
+
+        tileset.reloadAll()
+        tileset.update(viewport)
+        await vi.advanceTimersByTimeAsync(10)
+        expect(getTileData).toHaveBeenCalledTimes(requested * 2)
+        vi.useRealTimers()
     })
 
     // A `COG:` layer with no TiTiler service behind it resolves to no url.

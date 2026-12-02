@@ -51,6 +51,7 @@ import {
 import { resolveInitialBasemap } from './basemapStyles'
 import {
     buildDeckLayer,
+    refetchDeckTiles,
     wmsLoadReporter,
     buildDeckCOGLayer,
     restyleDeckLayer,
@@ -1809,7 +1810,9 @@ async function makeTileLayer(layerObj, mapContext = null) {
                         refreshCtx.tileOptions ?? {}
                     )
                     if (!compiled) return
-                    return layer.clone({ data: compiled })
+                    return refreshCtx.force === true
+                        ? refetchDeckTiles(layer, { data: compiled })
+                        : layer.clone({ data: compiled })
                 }
             )
         }
@@ -1974,6 +1977,14 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
                 },
             },
         })
+        // A vector tile layer has one URL and nothing to recompute, so the
+        // only refresh it answers is a forced one. Guarded to the main map
+        // like the tile layer's refresher.
+        if (ctx.default === true) {
+            Map_.engine.setLayerRefresher(layerObj.name, (layer, refreshCtx) =>
+                refreshCtx.force === true ? refetchDeckTiles(layer) : undefined
+            )
+        }
         L_._layersLoaded[L_._layersOrdered.indexOf(layerObj.name)] = true
         allLayersLoaded()
         return

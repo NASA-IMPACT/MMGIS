@@ -75,6 +75,9 @@ const layerRequests = {}
 // 'empty'), for a layer whose engine can tell. Absent where it cannot.
 const layerViewData = {}
 
+// Layers told to reload whose health is forgotten once they request something.
+const forgetOnRequest = new Set()
+
 const newRequestTally = () => ({ loaded: 0, empty: {}, failed: {} })
 
 const sameCounts = (a, b) =>
@@ -435,9 +438,11 @@ function configuredBoundsFor(uuid) {
  * @param {string} uuid - Layer UUID, already resolved.
  * @param {object} [updateOptions] - Tile-URL option overrides, the keys
  * buildTileUrlOptions produces. These win over the layer config.
+ * @param {boolean} [force] - Fetch every tile again even where its URL is
+ * unchanged, including tiles the engine holds as failed.
  * @returns {Promise<boolean>} Whether the engine had a layer to refresh.
  */
-async function refreshTileLayer(uuid, updateOptions) {
+async function refreshTileLayer(uuid, updateOptions, force = false) {
     const layerObj = L_.layers.data[uuid]
     // Its colours come from its style configuration, not from a tile URL.
     if (colorByColormapLayer(layerObj)) return restyleColorByLayer(uuid)
@@ -467,12 +472,56 @@ async function refreshTileLayer(uuid, updateOptions) {
         return L_.Map_.engine.refreshLayer(uuid, {
             url: sourceUrl,
             tileOptions,
-            force: false,
+            force,
         })
     } catch (err) {
         console.error(`layers:refresh failed for "${uuid}"`, err)
         return false
     }
+}
+
+/**
+ * Fetches a switched-on layer's data again, with its load health forgotten
+ * once it does. Refused for a layer that cannot fetch again what it holds (a
+ * client-side COG) or that is held off the map for lack of data.
+ *
+ * @param {string} uuid - Layer UUID, already resolved.
+ * @returns {Promise<boolean>} Whether a reload was started.
+ */
+async function reloadLayer(uuid) {
+    const layerObj = L_.layers.data[uuid]
+    // Rebuilding a layer switches it on, so one that is off is left alone.
+    if (layerObj == null || L_.layers.on[uuid] !== true) return false
+    if (L_.layers.coverageHidden[uuid] === true) return false
+    const engine = L_.Map_.engine
+    // A layer refreshed in place may have nothing to ask for (no tile in
+    // view), so its health is forgotten only once it asks.
+    if (isRasterTileLayerType(layerObj)) {
+        const { splitColonType } = resolveTileLayerSource(layerObj)
+        if (shouldUseDeckRaster(engine?.engineType, splitColonType, layerObj))
+            return false
+        const started = await refreshTileLayer(uuid, undefined, true)
+        if (started) forgetOnRequest.add(uuid)
+        return started
+    }
+    // A deck.gl vector tile layer rebuilt under its id keeps the tiles it
+    // holds, failed ones included, so it is refreshed in place.
+    L_.restartLayerVerdict(uuid)
+    if (
+        toCanonicalLayerType(layerObj.type) === 'vectortile' &&
+        engine?.refreshLayer(uuid, { force: true }) === true
+    ) {
+        forgetOnRequest.add(uuid)
+        return true
+    }
+    // A rebuild may report before it returns, so the health is forgotten
+    // ahead of it and put back if the rebuild never started.
+    const held = L_.layers.loadStatus[uuid]
+    L_.setLayerLoadStatus(uuid, null)
+    const rebuilt = (await L_.Map_.refreshLayer(layerObj)) === true
+    if (!rebuilt && held && L_.layers.loadStatus[uuid] == null)
+        L_.setLayerLoadStatus(uuid, held.status, held.message, held.summary)
+    return rebuilt
 }
 
 /**
@@ -733,6 +782,12 @@ const L_ = {
                     const uuid = L_.asLayerUUID(layerUUID)
                     return refreshTileLayer(uuid, options)
                 }),
+                // Fetches the layer's data again, failed tiles included, and
+                // reports its load health afresh. False for a layer that is
+                // off or unknown.
+                window.mmgisAPI.provide('layers:reload', async (layerUUID) =>
+                    reloadLayer(L_.asLayerUUID(layerUUID))
+                ),
                 window.mmgisAPI.provide('layers:updateConfig', ({ layerUUID, updates }) => {
                     const uuid = L_.asLayerUUID(layerUUID)
                     const layerConfig = L_.layers.data[uuid]
@@ -2815,6 +2870,7 @@ const L_ = {
     // loaded, 'error' when a spell ends with failures and nothing loaded.
     // A spell of only empty tiles is 'ok'; one with no outcomes changes nothing.
     trackLayerRequest: function (name) {
+        if (forgetOnRequest.delete(name)) L_.setLayerLoadStatus(name, null)
         const requests = (layerRequests[name] ??= {
             count: 0,
             idleTimer: null,
@@ -4604,6 +4660,7 @@ const L_ = {
                 }
                 L_.setLayerLoadStatus(layerUUID, null)
                 delete layerViewData[layerUUID]
+                forgetOnRequest.delete(layerUUID)
                 delete L_.layers.dataCoverage[layerUUID]
                 delete L_.layers.coverageHidden[layerUUID]
                 // Requests still out are forgotten, so their settles count
