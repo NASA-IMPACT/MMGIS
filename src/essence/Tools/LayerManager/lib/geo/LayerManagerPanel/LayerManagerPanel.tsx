@@ -21,6 +21,7 @@ export type LayerManagerPanelProps = {
     onZoomToLayer?: LayerTreeListProps['onZoomToLayer']
     canZoomToLayer?: LayerTreeListProps['canZoomToLayer']
     selectedTime?: LayerTreeListProps['selectedTime']
+    onReloadLayer?: LayerTreeListProps['onReloadLayer']
     onCompareLayer?: LayerTreeListProps['onCompareLayer']
     /** Opens the host's "add layer" surface. No handler, no button. */
     onAddLayer?: () => void
@@ -50,6 +51,7 @@ export function LayerManagerPanel({
     onZoomToLayer,
     canZoomToLayer,
     selectedTime,
+    onReloadLayer,
     onCompareLayer,
     onAddLayer,
     onHideFilteredLayers,
@@ -108,6 +110,7 @@ export function LayerManagerPanel({
                         onZoomToLayer={onZoomToLayer}
                         canZoomToLayer={canZoomToLayer}
                         selectedTime={selectedTime}
+                        onReloadLayer={onReloadLayer}
                         onCompareLayer={onCompareLayer}
                         onMove={onMove}
                         onGroupVisibilityChange={onGroupVisibilityChange}

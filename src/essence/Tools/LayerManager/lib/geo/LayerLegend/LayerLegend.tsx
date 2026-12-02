@@ -13,8 +13,13 @@ import { CategoricalGraphic } from '../CategoricalGraphic/CategoricalGraphic'
 import { ColorRampPicker } from '../ColorRampPicker/ColorRampPicker'
 import { FloatingPopover } from '../../FloatingPopover'
 import { PopoverMenu, type PopoverMenuItem } from '../PopoverMenu'
-import { DataCoverageWarning } from '../DataCoverageWarning/DataCoverageWarning'
-import { LayerLoadingIndicator } from '../LayerLoadingIndicator/LayerLoadingIndicator'
+import {
+    LayerStatusIndicator,
+    LOADING_REVEAL_MS,
+    statusLook,
+    useRevealedStatus,
+    type LayerStatus,
+} from '../LayerStatusIndicator/LayerStatusIndicator'
 import type { Layer } from '../../types'
 import { formatRun, runAge, formatLead } from '../../utils/forecast'
 
@@ -48,8 +53,10 @@ export type LayerLegendProps = {
     onZoomToLayer?: (layerId: string) => void
     canZoomToLayer?: (layerId: string) => Promise<boolean>
     onCompareLayer?: (layerId: string) => void
-    /** The timeline's current time as ISO 8601, named by the no-data warning. */
+    /** The timeline's current time as ISO 8601, named by the no-data message. */
     selectedTime?: string | null
+    /** Fetch the layer's data again, from the status popover. */
+    onReloadLayer?: (layerId: string) => void | Promise<boolean | void>
     /** Wires the grip button to a sortable list; no handle without it. */
     dragHandle?: DragHandleProps
     /** The user picked a model run for a forecast layer. */
@@ -74,6 +81,7 @@ export function LayerLegend({
     canZoomToLayer,
     onCompareLayer,
     selectedTime,
+    onReloadLayer,
     dragHandle,
     onRunChange,
 }: LayerLegendProps) {
@@ -92,6 +100,9 @@ export function LayerLegend({
         categoricalStops,
         outOfDataRange,
         loading,
+        loadStatus,
+        loadSummary,
+        noDataInView,
         analysisSupported,
         forecast,
     } = layer
@@ -146,8 +157,49 @@ export function LayerLegend({
     const hasDescription = hasText(description)
 
     // A layer that is switched off draws nothing either way, so missing data
-    // is only flagged while the layer is on.
-    const showsCoverageWarning = isVisible && outOfDataRange === true
+    // only counts while the layer is on.
+    const lacksData = isVisible && outOfDataRange === true
+
+    // What the layer has to show, absent when it is off or its host has
+    // reported nothing. Loading comes first; then missing data for the
+    // selected time, which outranks a failure held from another time; then a
+    // failure; then missing data for the view.
+    const currentStatus: LayerStatus | null = !isVisible
+        ? null
+        : loading === true
+          ? 'loading'
+          : lacksData
+            ? 'no-data'
+            : loadStatus === 'error'
+              ? 'error'
+              : loadStatus !== 'ok'
+                ? null
+                : noDataInView
+                  ? 'no-data-in-view'
+                  : 'ok'
+    // A layer just switched on still reads as off until it starts loading or
+    // reports, or the moment that would take has passed.
+    const [awaitsFirstStatus, setAwaitsFirstStatus] = useState(!isVisible)
+    useEffect(() => {
+        if (!isVisible) return setAwaitsFirstStatus(true)
+        if (currentStatus) return setAwaitsFirstStatus(false)
+        const timer = setTimeout(() => setAwaitsFirstStatus(false), LOADING_REVEAL_MS)
+        return () => clearTimeout(timer)
+    }, [isVisible, currentStatus])
+    // What the slot shows: the off mark, or the status, with loading held
+    // back for a moment (see useRevealedStatus).
+    const slotStatus = useRevealedStatus(
+        !isVisible || (awaitsFirstStatus && !currentStatus) ? 'off' : currentStatus,
+    )
+    const status = slotStatus === 'off' ? null : slotStatus
+    // The indicator leaves the row with its status, open or not.
+    const [isStatusOpen, setIsStatusOpen] = useState(false)
+    useEffect(() => {
+        if (!status) setIsStatusOpen(false)
+    }, [status])
+    // The row is tinted where its layer is on but absent from the map.
+    const look = status && statusLook(status)
+    const tint = look === 'error' || look === 'no-data' ? look : null
 
     useEffect(() => {
         setIsVisible(visible)
@@ -320,11 +372,13 @@ export function LayerLegend({
             className={[
                 'blocks-layer-legend',
                 dragHandle ? 'blocks-layer-legend--draggable' : '',
+                tint ? `blocks-layer-legend--${tint}` : '',
                 isOpacityExpanded ||
                 isRampPickerOpen ||
                 isInfoOpen ||
                 isMenuOpen ||
-                isRunPickerOpen
+                isRunPickerOpen ||
+                isStatusOpen
                     ? 'blocks-layer-legend--menu-open'
                     : '',
             ]
@@ -345,6 +399,36 @@ export function LayerLegend({
                         <span className="blocks-layer-legend__icon blocks-layer-legend__icon--drag-handle" />
                     </button>
                 )}
+                {/* Always present, so the switch and the name stay put as a
+                    status comes and goes. */}
+                <span className="blocks-layer-legend__status-slot">
+                    {/* The switch already says the layer is off. */}
+                    {slotStatus === 'off' && (
+                        <span
+                            className="blocks-layer-legend__icon blocks-layer-legend__icon--off"
+                            aria-hidden="true"
+                        />
+                    )}
+                    {/* A live region that is there before it has anything to
+                        say, which is what gets its text announced. Beside
+                        the button rather than inside it, where the text
+                        would be taken for part of the button's name. */}
+                    <span className="blocks-layer-legend__loading-text" role="status">
+                        {status === 'loading' ? `${title} is loading` : ''}
+                    </span>
+                    {status && (
+                        <LayerStatusIndicator
+                            layerTitle={title}
+                            status={status}
+                            selectedTime={selectedTime}
+                            summary={loadSummary}
+                            onReload={
+                                onReloadLayer && (() => onReloadLayer(id))
+                            }
+                            onOpenChange={setIsStatusOpen}
+                        />
+                    )}
+                </span>
                 <div className="blocks-layer-legend__checkbox-wrapper">
                     <input
                         type="checkbox"
@@ -353,13 +437,8 @@ export function LayerLegend({
                         onChange={handleVisibilityToggle}
                     />
                 </div>
-                <span className="blocks-layer-legend__title-group">
-                    <span className="blocks-layer-legend__title" title={title}>
-                        {title}
-                    </span>
-                    {isVisible && loading === true && (
-                        <LayerLoadingIndicator layerTitle={title} />
-                    )}
+                <span className="blocks-layer-legend__title" title={title}>
+                    {title}
                 </span>
                 <div className="blocks-layer-legend__actions">
                     <button
@@ -443,28 +522,18 @@ export function LayerLegend({
                     </button>
                 </div>
             </div>
-            {/* On a line of their own, so the name keeps the full width of the
-                header above. A held-back layer keeps its checkbox and controls
-                as they are — it draws again once the time moves back into its
-                data. */}
-            {(analysisSupported || showsCoverageWarning) && (
+            {/* On a line of its own, so the name keeps the full width of the
+                header above. */}
+            {analysisSupported && (
                 <div className="blocks-layer-legend__marks">
-                    {analysisSupported && (
-                        <span
-                            className="blocks-layer-legend__badge blocks-layer-legend__analysis-marker"
-                            role="img"
-                            aria-label="Supports area analysis"
-                            title="Supports area analysis"
-                        >
-                            Analyzable
-                        </span>
-                    )}
-                    {showsCoverageWarning && (
-                        <DataCoverageWarning
-                            layerTitle={title}
-                            selectedTime={selectedTime}
-                        />
-                    )}
+                    <span
+                        className="blocks-layer-legend__badge blocks-layer-legend__analysis-marker"
+                        role="img"
+                        aria-label="Supports area analysis"
+                        title="Supports area analysis"
+                    >
+                        Analyzable
+                    </span>
                 </div>
             )}
             {forecast && isVisible && forecast.runs.length > 0 && (
@@ -499,9 +568,9 @@ export function LayerLegend({
                             />
                         </button>
                         {/* A run with no data at the timeline's time has no
-                            lead worth naming; the row's no-data badge already
+                            lead worth naming; the row's no-data status already
                             says why. */}
-                        {leadLabel && !showsCoverageWarning && (
+                        {leadLabel && !lacksData && (
                             <span
                                 className="blocks-layer-legend__run-lead"
                                 title="Lead: how far past the model run the timeline sits"

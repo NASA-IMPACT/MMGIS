@@ -91,6 +91,11 @@
     --theme-color-warning: #{color("warning")};
     --theme-color-warning-dark: #{color("warning-dark")};
     --theme-color-warning-darker: #{$warning-darker};
+    --theme-color-error: #{color("error")};
+    @if $theme-color-error-lighter {
+      --theme-color-error-lighter: #{color("error-lighter")};
+    }
+    --theme-color-success-dark: #{color("success-dark")};
 
     /* Base (gray) colors - guaranteed in USWDS */
     --theme-color-base-darkest: #{color("base-darkest")};

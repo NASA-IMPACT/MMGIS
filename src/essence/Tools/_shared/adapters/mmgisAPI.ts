@@ -490,6 +490,79 @@ export const mmgisOnLayerLoadingChanged = (
         handler(payload as LayerLoadingChange),
     )
 
+/**
+ * A layer's load health as the map engine reports it. 'error' means requests
+ * have failed and nothing has loaded since the layer was last told to fetch
+ * something else. The message carries engine detail such as status codes, so
+ * it is for logs rather than for display.
+ */
+export type LayerLoadStatus = {
+    status: 'ok' | 'error'
+    message: string | null
+    summary?: LayerLoadSummary
+    /**
+     * Whether the tiles the layer has in view hold any data, where the
+     * engine can tell: 'empty' is a layer that loaded without fault and has
+     * nothing to show here.
+     */
+    inView?: 'data' | 'empty'
+}
+
+/**
+ * Counts of a tiled layer's requests since it was last told to fetch
+ * something else (another time, a refresh, a reload): those that loaded, then
+ * those that came back empty and those that failed, by reason (a status code,
+ * 'non-image', 'network' or 'unknown').
+ */
+export type LayerLoadSummary = {
+    loaded: number
+    empty: Record<string, number>
+    failed: Record<string, number>
+}
+
+/**
+ * The wire shape of 'layers:loadStatusChanged'. A null status means core has
+ * forgotten the layer's health, as it does when a reload starts.
+ */
+export type LayerLoadStatusChange = {
+    layerName: string
+    status: LayerLoadStatus['status'] | null
+    message: string | null
+    summary?: LayerLoadSummary
+    inView?: LayerLoadStatus['inView']
+}
+
+/**
+ * Load health for every layer that has reported any, keyed by layer UUID.
+ * Null against a core that does not register the handler.
+ */
+export const mmgisGetLayerLoadStatus = (): Promise<Record<
+    string,
+    LayerLoadStatus
+> | null> => {
+    return mmgisRequestIfProvided<Record<string, LayerLoadStatus>>(
+        'layers:getLoadStatus',
+    )
+}
+
+/**
+ * Fetch a switched-on layer's data again, including tiles that failed, with
+ * its load health reported afresh. False when nothing was fetched: the layer
+ * is off or unknown, or is of a kind that cannot be fetched again. Null
+ * against a core that does not register the handler.
+ */
+export const mmgisReloadLayer = (layerUUID: string): Promise<boolean | null> => {
+    return mmgisRequestIfProvided<boolean>('layers:reload', layerUUID)
+}
+
+/** Follow each layer's load health as it changes or is forgotten. */
+export const mmgisOnLayerLoadStatusChanged = (
+    handler: (change: LayerLoadStatusChange) => void,
+): EventCleanup =>
+    mmgisOn('layers:loadStatusChanged', (payload) =>
+        handler(payload as LayerLoadStatusChange),
+    )
+
 /** A geographic extent as `[[south, west], [north, east]]`. */
 export type LayerBounds = [[number, number], [number, number]]
 

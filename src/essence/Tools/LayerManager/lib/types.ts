@@ -69,6 +69,15 @@ export type LayerListNode =
   | { kind: 'layer'; layer: Layer }
   | { kind: 'group'; group: LayerGroup }
 
+// Counts of a layer's requests: those that loaded, then those that came back
+// empty and those that failed, by reason (a status code, 'non-image',
+// 'network' or 'unknown').
+export type LayerLoadSummary = {
+  loaded: number
+  empty: Record<string, number>
+  failed: Record<string, number>
+}
+
 export type Layer = {
   id: string
   title: string
@@ -90,6 +99,12 @@ export type Layer = {
   outOfDataRange?: boolean
   // true while the host has requests in flight for the layer
   loading?: boolean
+  // the layer's load health as the host reports it; absent until it reports
+  loadStatus?: 'ok' | 'error'
+  // how the requests behind that health fared, where the host counts them
+  loadSummary?: LayerLoadSummary
+  // true while the layer has loaded but holds no data where the map is looking
+  noDataInView?: boolean
   // true when the layer opts into area analysis, as the analysis plugins read it
   analysisSupported?: boolean
   // present when core reports model runs for the layer

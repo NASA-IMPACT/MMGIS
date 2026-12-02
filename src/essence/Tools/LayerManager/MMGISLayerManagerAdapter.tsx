@@ -22,6 +22,7 @@ import {
     getFilteredOutLayers,
     hideFilteredOutLayers,
     selectRun,
+    reloadLayer,
 } from './adapters/handlers'
 import {
     mmgisGetLayerBounds,
@@ -31,10 +32,14 @@ import {
     mmgisOnDataCoverageChanged,
     mmgisGetLayerLoading,
     mmgisOnLayerLoadingChanged,
+    mmgisGetLayerLoadStatus,
+    mmgisOnLayerLoadStatusChanged,
     mmgisGetLayerTree,
     mmgisGetLayerConfigs,
     type LayerDataCoverageChange,
     type LayerLoadingChange,
+    type LayerLoadStatus,
+    type LayerLoadStatusChange,
     type LayerTreeNode,
     mmgisGetLayerColormaps,
     mmgisGetLayerColormapColors,
@@ -76,6 +81,9 @@ const withRuns = (rows: Layer[], answer: RunsAnswer | null): Layer[] =>
 // Panel controls are event callbacks and cannot await the requests they fire,
 // so a rejected one would surface only as an unhandled rejection. Log it
 // against the action that produced it instead.
+/** The longest a row waits on core to answer for a reload it asked for. */
+const RELOAD_HOLD_MS = 5000
+
 const report = (action: string, result: Promise<void>): void => {
     result.catch((err) => {
         console.error(`LayerManager: ${action} failed`, err)
@@ -257,6 +265,47 @@ export function MMGISLayerManagerAdapter() {
         [applyCoverageChange],
     )
 
+    // Layers asked to reload that core has not yet answered for. A layer
+    // with no tracked requests has no health and is not loading between the
+    // reload starting and its outcome, so the row counts it as loading.
+    const [reloadingIds, setReloadingIds] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    )
+    // Each ends its layer's wait when core never answers for the reload, as
+    // with a layer that has no tile in view to ask for.
+    const reloadTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+    useEffect(() => {
+        const timers = reloadTimers.current
+        return () => timers.forEach((timer) => clearTimeout(timer))
+    }, [])
+    const endReloading = useCallback((layerId: string) => {
+        clearTimeout(reloadTimers.current.get(layerId))
+        reloadTimers.current.delete(layerId)
+        setReloadingIds((ids) => {
+            if (!ids.has(layerId)) return ids
+            const next = new Set(ids)
+            next.delete(layerId)
+            return next
+        })
+    }, [])
+    const onReloadLayer = useCallback(
+        async (layerId: string): Promise<boolean> => {
+            setReloadingIds((ids) => new Set(ids).add(layerId))
+            clearTimeout(reloadTimers.current.get(layerId))
+            reloadTimers.current.set(
+                layerId,
+                setTimeout(() => endReloading(layerId), RELOAD_HOLD_MS),
+            )
+            const started = await reloadLayer(layerId).catch((err) => {
+                console.error('LayerManager: reloadLayer failed', err)
+                return false
+            })
+            if (!started) endReloading(layerId)
+            return started
+        },
+        [endReloading],
+    )
+
     // Layers core reports as having requests in flight, by layer UUID. Held
     // apart from the rows so a refresh, which rebuilds the rows from an
     // earlier read, cannot overwrite a change announced while it ran.
@@ -276,8 +325,9 @@ export function MMGISLayerManagerAdapter() {
                 else next.delete(layerName)
                 return next
             })
+            if (!isLoading) endReloading(layerName)
         },
-        [],
+        [endReloading],
     )
     useEffect(
         () => mmgisOnLayerLoadingChanged(applyLoadingChange),
@@ -298,6 +348,53 @@ export function MMGISLayerManagerAdapter() {
         )
     }, [])
     useMMGISHandlerReady('layers:getLoading', seedLoading)
+
+    // Each layer's load health as core reports it, by layer UUID. Held apart
+    // from the rows for the same reason as the loading ids. Core's message
+    // carries engine detail and is left behind.
+    const [loadStatuses, setLoadStatuses] = useState<
+        ReadonlyMap<string, Pick<LayerLoadStatus, 'status' | 'summary' | 'inView'>>
+    >(() => new Map())
+    // Ids an announcement has already spoken for; the seed defers to them.
+    const announcedLoadStatus = useRef(new Set<string>())
+    const applyLoadStatusChange = useCallback(
+        ({ layerName, status, summary, inView }: LayerLoadStatusChange) => {
+            if (!layerName) return
+            announcedLoadStatus.current.add(layerName)
+            setLoadStatuses((held) => {
+                if (!status && !held.has(layerName)) return held
+                const next = new Map(held)
+                if (status) next.set(layerName, { status, summary, inView })
+                else next.delete(layerName)
+                return next
+            })
+            if (status) endReloading(layerName)
+        },
+        [endReloading],
+    )
+    useEffect(
+        () => mmgisOnLayerLoadStatusChanged(applyLoadStatusChange),
+        [applyLoadStatusChange],
+    )
+    // A layer that settled before the panel mounted announces nothing more
+    // until its health changes, so read where things stand once core can
+    // answer.
+    const seedLoadStatus = useCallback(() => {
+        mmgisGetLayerLoadStatus().then(
+            (answer) => {
+                const entries = Object.entries(answer ?? {})
+                    .filter(([id]) => !announcedLoadStatus.current.has(id))
+                    .map(
+                        ([id, { status, summary, inView }]) =>
+                            [id, { status, summary, inView }] as const,
+                    )
+                if (entries.length > 0)
+                    setLoadStatuses((held) => new Map([...held, ...entries]))
+            },
+            () => {},
+        )
+    }, [])
+    useMMGISHandlerReady('layers:getLoadStatus', seedLoadStatus)
 
     // Whether the layer has somewhere to zoom to. Core answers null both for a
     // layer with no extent and for a core too old to know the question, and
@@ -338,14 +435,26 @@ export function MMGISLayerManagerAdapter() {
     const nodes = useMemo<LayerListNode[]>(
         () =>
             buildLayerList(
-                layers.map((row) =>
-                    loadingIds.has(row.id) ? { ...row, loading: true } : row,
-                ),
+                layers.map((row) => {
+                    const isLoading =
+                        loadingIds.has(row.id) || reloadingIds.has(row.id)
+                    const health = loadStatuses.get(row.id)
+                    if (!isLoading && !health) return row
+                    return {
+                        ...row,
+                        ...(isLoading && { loading: true }),
+                        ...(health && {
+                            loadStatus: health.status,
+                            loadSummary: health.summary,
+                            noDataInView: health.inView === 'empty',
+                        }),
+                    }
+                }),
                 grouping?.tree,
                 grouping?.groups,
                 grouping?.states,
             ),
-        [layers, loadingIds, grouping],
+        [layers, loadingIds, reloadingIds, loadStatuses, grouping],
     )
 
     // 'layers:getAll' is registered by Layers_.fina() during mission load.
@@ -354,7 +463,7 @@ export function MMGISLayerManagerAdapter() {
     // mission's layers first become available).
     useMMGISHandlerReady('layers:getAll', refresh)
 
-    // The timeline's current time, named by the no-data warning.
+    // The timeline's current time, named by a row's no-data message.
     const [selectedTime, setSelectedTime] = useState<string | null>(null)
     const readSelectedTime = useCallback(() => {
         mmgisGetTimeCurrent().then(setSelectedTime, () => {})
@@ -382,6 +491,7 @@ export function MMGISLayerManagerAdapter() {
             onZoomToLayer={(id) => { report('zoomToLayer', zoomToLayer(id)) }}
             canZoomToLayer={canZoomToLayer}
             selectedTime={selectedTime}
+            onReloadLayer={onReloadLayer}
             onCompareLayer={compareLayer}
             onAddLayer={showAddLayer}
             onHideFilteredLayers={() => { report('hideFilteredOutLayers', hideFilteredOutLayers()) }}

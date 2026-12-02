@@ -415,12 +415,12 @@ describe('LayerManagerPanel forecast runs', () => {
         await unknown.unmount()
     })
 
-    test('names no lead where the run has no data, leaving that to the no-data badge', async () => {
+    test('names no lead where the run has no data, leaving that to the no-data status', async () => {
         const { container, unmount } = await mount(
             <LayerManagerPanel layers={[{ ...forecastLayer({ lead: 90 }), outOfDataRange: true }]} />,
         )
         expect(container.querySelector('.blocks-layer-legend__run-lead')).toBeNull()
-        expect(container.querySelectorAll('.blocks-layer-legend__coverage-warning')).toHaveLength(1)
+        expect(container.querySelectorAll('.blocks-layer-legend__status-btn--no-data')).toHaveLength(1)
         expect(select(container)).not.toBeNull()
         await unmount()
     })

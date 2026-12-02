@@ -1,16 +1,23 @@
 /* Individual Legend Card */
 
-/* Left inset that aligns body/legend content under the title,
-   past the checkbox (16px) and its gap (12px). */
-$legend-content-indent: 28px;
+/* The row's leading controls read as one cluster: the drag handle, the status
+   slot, then the checkbox. The handle's dots leave about 8px clear inside the
+   right of their box, so the slot sits flush against it and the space you see
+   either side of a status icon comes out even. */
+$legend-handle-gap: 0px;
+$legend-status-gap: 8px;
 
-/* Gap between the drag handle and the checkbox. Tighter than the header's own
-   gap, since the two read as one cluster at the row's start. */
-$legend-handle-gap: 8px;
+/* Width of the status slot: its icon's. */
+$legend-status-slot: 16px;
 
-/* The card's surface while its controls are showing. The action strip paints
-   itself the same color to hide the title underneath it. */
-$legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
+/* Left inset that aligns body/legend content under the title, past the status
+   slot and its gap, then the checkbox (16px) and its gap (12px). */
+$legend-content-indent: $legend-status-slot + $legend-status-gap + 28px;
+
+/* The card's surface while its controls are showing, which a row tinted for
+   its status sets to the tint. The action strip paints itself the same color
+   to hide the title underneath it. */
+$legend-hover-surface: var(--legend-surface);
 
 .blocks-layer-legend {
     display: flex;
@@ -19,6 +26,7 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
     padding: var(--theme-spacing-1, 1rem);
     width: 100%;
     font-family: var(--theme-font-body, 'Public Sans Web', sans-serif);
+    --legend-surface: var(--theme-color-base-lightest, #f1f3f6);
 
     /* Card chrome is hover-only. The border stays present but transparent so
        revealing it on hover doesn't shift the card's contents by a pixel. */
@@ -35,6 +43,30 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
     &--menu-open {
         background: $legend-hover-surface;
         border-color: var(--theme-color-base-lighter, #dfe1e2);
+    }
+
+    /* A layer that is on but absent from the map: the card is tinted for
+       why, at rest as well as while its controls are showing. The border
+       still comes and goes with them, in the tint's own color. */
+    &--no-data {
+        --legend-surface: var(--theme-color-warning-lighter, #faf3d1);
+        --legend-border: var(--theme-color-warning-dark, #e5a000);
+    }
+
+    &--error {
+        --legend-surface: var(--theme-color-error-lighter, #f4e3db);
+        --legend-border: var(--theme-color-error, #d54309);
+    }
+
+    &--no-data,
+    &--error {
+        background: var(--legend-surface);
+
+        &:hover,
+        &:focus-within,
+        &.blocks-layer-legend--menu-open {
+            border-color: var(--legend-border);
+        }
     }
 
     /* Positioning context for the action strip, which overlays the title
@@ -98,19 +130,8 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         }
     }
 
-    /* The title's slot in the header row: the name, then any status right
-       after it, so the status stays clear of the action strip at the far
-       end. */
-    &__title-group {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: var(--theme-spacing-1, 0.5rem);
-    }
-
     &__title {
-        flex: 0 1 auto;
+        flex: 1;
         min-width: 0;
         font-size: var(--theme-font-size-2xs, 0.88rem);
         /* One grade above body text. Computed because the theme defines no
@@ -221,9 +242,9 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         padding-left: $legend-content-indent;
     }
 
-    /* Always shown, unlike the hover-only actions. Neither is a control, so
-       both read as a tinted label rather than as something to press; the title
-       carries the detail. */
+    /* Always shown, unlike the hover-only actions. Not a control, so it reads
+       as a tinted label rather than as something to press; the title carries
+       the detail. */
     &__badge {
         display: inline-flex;
         align-items: center;
@@ -246,24 +267,60 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         background: var(--theme-color-primary-lightest, #e6f4f6);
     }
 
-    &__coverage-warning {
-        color: var(--theme-color-warning-darker, #936f38);
-        background: var(--theme-color-warning-lighter, #faf3d1);
-    }
-
-    /* Hidden from sight and from assistive tech for a moment after it
-       mounts, so requests that settle quickly are neither shown nor
-       announced. */
-    &__loading {
+    /* Where a row says how its layer stands, ahead of the checkbox. Its width
+       is held whether or not it shows anything, so nothing in the row moves
+       as a status comes and goes. */
+    &__status-slot {
         position: relative;
         flex: 0 0 auto;
         display: flex;
-        opacity: 0;
-        visibility: hidden;
-        animation: blocks-layer-legend-loading-in 0s linear 300ms forwards;
+        align-items: center;
+        justify-content: center;
+        width: $legend-status-slot;
+        height: 22px;
+
+        /* Closes the header's gap down to the tighter status gap. */
+        margin-right: calc(#{$legend-status-gap} - var(--theme-spacing-105, 0.75rem));
     }
 
-    /* A ring with one tinted arc. */
+    /* Always shown, unlike the hover-only actions. Fills the slot. */
+    &__status-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        background: transparent;
+        border: none;
+        border-radius: var(--theme-radius-0, 0);
+        color: var(--theme-color-base, #77777a);
+        cursor: pointer;
+
+        &--ok {
+            color: var(--theme-color-success-dark, #008817);
+        }
+
+        /* Bright, with the mark inside it drawn dark to stay legible. */
+        &--no-data {
+            color: var(--theme-color-warning, #ffbe2e);
+        }
+
+        &--error {
+            color: var(--theme-color-error, #d54309);
+        }
+
+        &:hover {
+            background: var(--theme-color-primary-lightest, #e6f4f6);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--theme-color-primary, #1c67e3);
+            outline-offset: 0;
+        }
+    }
+
+    /* The spinner: a ring with one tinted arc. */
     &__loading-ring {
         box-sizing: border-box;
         width: 12px;
@@ -357,6 +414,55 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         &--drag-handle {
             -webkit-mask-image: url('../../geo/icons/drag-handle.svg');
             mask-image: url('../../geo/icons/drag-handle.svg');
+        }
+
+        /* Two tones: the triangle in the button's color over a dark one a
+           little smaller, which shows only through the cut-out mark. */
+        &--no-data {
+            position: relative;
+            background-color: transparent;
+            -webkit-mask-image: none;
+            mask-image: none;
+
+            &::before,
+            &::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+            }
+
+            &::before {
+                background-color: var(--theme-color-ink, #1c1d1f);
+                clip-path: polygon(50% 25%, 80% 80%, 20% 80%);
+            }
+
+            &::after {
+                background-color: currentColor;
+                -webkit-mask: url('../../geo/icons/warning.svg') center / contain no-repeat;
+                mask: url('../../geo/icons/warning.svg') center / contain no-repeat;
+            }
+        }
+
+        /* An eye: the layer is on the map. Crossed out, it is not. */
+        &--ok {
+            -webkit-mask-image: url('../../geo/icons/eye.svg');
+            mask-image: url('../../geo/icons/eye.svg');
+        }
+
+        &--off {
+            color: var(--theme-color-base-light, #a9aeb1);
+            -webkit-mask-image: url('../../geo/icons/eye-off.svg');
+            mask-image: url('../../geo/icons/eye-off.svg');
+        }
+
+        &--reload {
+            -webkit-mask-image: url('../../geo/icons/reload.svg');
+            mask-image: url('../../geo/icons/reload.svg');
+        }
+
+        &--error {
+            -webkit-mask-image: url('../../geo/icons/error.svg');
+            mask-image: url('../../geo/icons/error.svg');
         }
     }
 
@@ -569,6 +675,49 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
     }
 }
 
+/* Layer Status Popover
+   Portaled like the other row popovers. A sentence or two over a button, so
+   it is held narrow enough to wrap rather than run wide. */
+.blocks-layer-legend__status-popover {
+    display: flex;
+    flex-direction: column;
+    gap: var(--theme-spacing-05, 0.25rem);
+    max-width: 260px;
+    padding: var(--theme-spacing-1, 0.5rem) var(--theme-spacing-105, 0.75rem);
+    background: var(--theme-color-white, #ffffff);
+    border: 1px solid var(--theme-color-base-lighter, #dfe1e2);
+    box-shadow: 0 4px 12px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
+    font-family: var(--theme-font-body, 'Public Sans Web', sans-serif);
+    font-size: var(--theme-font-size-3xs, 0.75rem);
+    line-height: 1.5;
+    color: var(--theme-color-ink, #1c1d1f);
+}
+
+/* The message with the reload button at its top right. */
+.blocks-layer-legend__status-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--theme-spacing-1, 0.5rem);
+}
+
+/* Clears the button's height, so a one-line message sits level with it. */
+.blocks-layer-legend__status-message {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 0;
+}
+
+/* One of the row's icon buttons, drawn into the popover's corner by the
+   padding its icon already stands clear of. */
+.blocks-layer-legend__status-reload {
+    flex-shrink: 0;
+    margin-right: -6px;
+}
+
+.blocks-layer-legend__status-reason {
+    color: var(--theme-color-base-dark, #565c65);
+}
+
 /* Layer Info Popover
    Same portaled surface as the ramp picker. Wide enough for a two-column table
    and capped in height, since a description can run to several paragraphs. */
@@ -639,15 +788,13 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
     }
 }
 
-@keyframes blocks-layer-legend-loading-in {
-    to {
-        opacity: 1;
-        visibility: visible;
-    }
-}
-
 @keyframes blocks-layer-legend-loading-spin {
     to {
         transform: rotate(360deg);
     }
+}
+
+/* Empty until a reload is refused, when it takes no room and no gap. */
+.blocks-layer-legend__status-refusal:empty {
+    margin-top: calc(var(--theme-spacing-05, 0.25rem) * -1);
 }

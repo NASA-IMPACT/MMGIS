@@ -13,6 +13,7 @@ import {
     mmgisToggleLayerGroup,
     mmgisSetLayerGroupOpacity,
     mmgisSetLayerColormap,
+    mmgisReloadLayer,
     type LayerConfig,
 } from '../../_shared/adapters/mmgisAPI'
 import {
@@ -67,6 +68,10 @@ export const setOpacity = async (layerId: string, opacity: number): Promise<void
         mmgisEmit('layer:opacityChange', { layerName: layerId, opacity })
     }
 }
+
+/** Whether core started fetching the layer's data again. */
+export const reloadLayer = async (layerId: string): Promise<boolean> =>
+    (await mmgisReloadLayer(layerId)) === true
 
 /**
  * Switches a whole group on or off. Each layer whose visibility changed is

@@ -11,13 +11,10 @@ export { ColorRampPicker, type ColorRampPickerProps } from './geo/ColorRampPicke
 export { PopoverMenu, type PopoverMenuProps, type PopoverMenuItem } from './geo/PopoverMenu'
 export { FloatingPopover, type FloatingPopoverProps } from './FloatingPopover'
 export {
-    DataCoverageWarning,
-    type DataCoverageWarningProps,
-} from './geo/DataCoverageWarning/DataCoverageWarning'
-export {
-    LayerLoadingIndicator,
-    type LayerLoadingIndicatorProps,
-} from './geo/LayerLoadingIndicator/LayerLoadingIndicator'
+    LayerStatusIndicator,
+    type LayerStatusIndicatorProps,
+    type LayerStatus,
+} from './geo/LayerStatusIndicator/LayerStatusIndicator'
 
 export type {
     Layer,

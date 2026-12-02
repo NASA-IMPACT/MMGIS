@@ -24,6 +24,10 @@ let listeners: Map<string, Set<(payload?: unknown) => void>>
 let gate: Promise<void> | null
 let loadingAnswer: Record<string, boolean>
 let loadingGate: Promise<void> | null
+let loadStatusAnswer: Record<string, { status: string; message: string | null }>
+let loadStatusGate: Promise<void> | null
+let reloads: unknown[]
+let reloadAnswer: boolean
 let mounted: Mounted | null
 let sparseTitle: string
 let setRunAnswer: unknown
@@ -51,6 +55,10 @@ beforeEach(() => {
     gate = null
     loadingAnswer = {}
     loadingGate = null
+    loadStatusAnswer = {}
+    loadStatusGate = null
+    reloads = []
+    reloadAnswer = true
     mounted = null
     sparseTitle = 'Sparse'
     const handlers: Record<string, () => unknown> = {
@@ -87,6 +95,14 @@ beforeEach(() => {
             if (loadingGate) await loadingGate
             return answer
         },
+        // Answers with the load health held when asked, as core does; a held
+        // gate only delays the answer reaching the adapter.
+        'layers:getLoadStatus': async () => {
+            const answer = { ...loadStatusAnswer }
+            if (loadStatusGate) await loadStatusGate
+            return answer
+        },
+        'layers:reload': () => reloadAnswer,
         'layers:getTree': () => tree,
         'layers:toggleGroup': () => groupToggle,
         'layers:getDataCoverage': () =>
@@ -102,6 +118,7 @@ beforeEach(() => {
             if (!handlers[name]) throw new Error(`No handler for ${name}`)
             if (name === 'layers:updateConfig') configWrites.push(params)
             if (name === 'layers:setRun') runRequests.push(params)
+            if (name === 'layers:reload') reloads.push(params)
             return handlers[name]()
         },
         hasHandler: (name: string) => name in handlers,
@@ -126,6 +143,12 @@ const settle = () =>
         await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
+// Long enough for a row to say that its layer is loading.
+const reveal = () =>
+    act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 320))
+    })
+
 const emit = (event: string, payload?: unknown) =>
     act(async () => {
         ;(window as any).mmgisAPI.emit(event, payload)
@@ -138,7 +161,7 @@ const announce = (layerName: string, flag: boolean) => {
 
 const flagged = () =>
     Array.from(
-        mounted!.container.querySelectorAll('.blocks-layer-legend__coverage-warning'),
+        mounted!.container.querySelectorAll('.blocks-layer-legend__status-btn--no-data'),
     ).map((el) => el.closest('[data-legend-id]')!.getAttribute('data-legend-id'))
 
 const mountAdapter = async () => {
@@ -192,7 +215,7 @@ const LOADING = 'layers:loadingChanged'
 describe('MMGISLayerManagerAdapter layer loading', () => {
     const spinning = () =>
         Array.from(
-            mounted!.container.querySelectorAll('.blocks-layer-legend__loading'),
+            mounted!.container.querySelectorAll('.blocks-layer-legend__status-btn--loading'),
         ).map((el) => el.closest('[data-legend-id]')!.getAttribute('data-legend-id'))
     const announceLoading = (layerName: string, loading: boolean) =>
         emit(LOADING, { layerName, loading })
@@ -202,6 +225,7 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         expect(spinning()).toEqual([])
 
         await announceLoading(SPARSE, true)
+        await reveal()
         expect(spinning()).toEqual([SPARSE])
 
         await announceLoading(SPARSE, false)
@@ -211,6 +235,7 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
     test('marks the layers already loading when it mounts', async () => {
         loadingAnswer = { [CONTINUOUS]: true }
         await mountAdapter()
+        await reveal()
         expect(spinning()).toEqual([CONTINUOUS])
 
         await announceLoading(CONTINUOUS, false)
@@ -226,6 +251,7 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
 
         release()
         await settle()
+        await reveal()
         expect(spinning()).toEqual([CONTINUOUS])
     })
 
@@ -242,6 +268,7 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         gate = null
         release()
         await settle()
+        await reveal()
         expect(spinning()).toEqual([SPARSE])
     })
 
@@ -255,6 +282,7 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         visible = { [SPARSE]: true, [CONTINUOUS]: true }
         await emit('layer:visibilityChange', { layerName: SPARSE, visible: true })
         await settle()
+        await reveal()
         expect(spinning()).toEqual([SPARSE])
     })
 
@@ -265,6 +293,278 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         await mounted!.unmount()
         mounted = null
         expect(listeners.get(LOADING)?.size ?? 0).toBe(0)
+    })
+})
+
+const LOAD_STATUS = 'layers:loadStatusChanged'
+const ENGINE_DETAIL = 'Tile request failed: https://tiles.test/1/2/3 turned away (503)'
+
+describe('MMGISLayerManagerAdapter layer load status', () => {
+    const showing = (status: string) =>
+        Array.from(
+            mounted!.container.querySelectorAll(
+                `.blocks-layer-legend__status-btn--${status}`,
+            ),
+        ).map((el) => el.closest('[data-legend-id]')!.getAttribute('data-legend-id'))
+    const failed = () => showing('error')
+    const loaded = () => showing('ok')
+    const announceStatus = (layerName: string, status: 'ok' | 'error') =>
+        emit(LOAD_STATUS, {
+            layerName,
+            status,
+            message: status === 'error' ? ENGINE_DETAIL : null,
+        })
+    const openStatus = async (id: string) => {
+        const button = mounted!.container.querySelector<HTMLButtonElement>(
+            `[data-legend-id="${id}"] .blocks-layer-legend__status-btn`,
+        )!
+        await act(async () => button.click())
+        return document.body.querySelector<HTMLElement>(
+            '.blocks-layer-legend__status-popover',
+        )!
+    }
+
+    test('marks the layer core announces as failed, then as loaded once it loads', async () => {
+        await mountAdapter()
+        expect(failed()).toEqual([])
+        expect(loaded()).toEqual([])
+
+        await announceStatus(SPARSE, 'error')
+        expect(failed()).toEqual([SPARSE])
+
+        await announceStatus(SPARSE, 'ok')
+        expect(failed()).toEqual([])
+        expect(loaded()).toEqual([SPARSE])
+    })
+
+    test('marks the layers that had already settled when it mounts', async () => {
+        loadStatusAnswer = {
+            [SPARSE]: { status: 'ok', message: null },
+            [CONTINUOUS]: { status: 'error', message: ENGINE_DETAIL },
+        }
+        await mountAdapter()
+        expect(loaded()).toEqual([SPARSE])
+        expect(failed()).toEqual([CONTINUOUS])
+    })
+
+    test('an announcement outranks the answer read at mount before it', async () => {
+        loadStatusAnswer = {
+            [SPARSE]: { status: 'error', message: ENGINE_DETAIL },
+            [CONTINUOUS]: { status: 'error', message: ENGINE_DETAIL },
+        }
+        let release!: () => void
+        loadStatusGate = new Promise((resolve) => (release = resolve))
+        await mountAdapter()
+        await announceStatus(SPARSE, 'ok')
+
+        release()
+        await settle()
+        expect(failed()).toEqual([CONTINUOUS])
+        expect(loaded()).toEqual([SPARSE])
+    })
+
+    test('keeps a change announced while a refresh was reading', async () => {
+        await mountAdapter()
+
+        let release!: () => void
+        gate = new Promise((resolve) => (release = resolve))
+        await emit('layers:listChanged')
+        await announceStatus(SPARSE, 'error')
+
+        gate = null
+        release()
+        await settle()
+        expect(failed()).toEqual([SPARSE])
+    })
+
+    test('never shows the detail core reports', async () => {
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        const popover = await openStatus(SPARSE)
+
+        expect(popover.textContent).toContain("couldn't be loaded")
+        expect(document.body.innerHTML).not.toContain('tiles.test')
+        expect(document.body.innerHTML).not.toContain('503')
+    })
+
+    test('missing data outranks a failure, which outranks loaded', async () => {
+        outOfRange = { [SPARSE]: true }
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        expect(flagged()).toEqual([SPARSE])
+        expect(failed()).toEqual([])
+
+        await announce(SPARSE, false)
+        expect(failed()).toEqual([SPARSE])
+        expect(flagged()).toEqual([])
+
+        await announceStatus(SPARSE, 'ok')
+        expect(loaded()).toEqual([SPARSE])
+    })
+
+    test('shows the spinner while a failed layer is still loading', async () => {
+        await mountAdapter()
+        await emit('layers:loadingChanged', { layerName: SPARSE, loading: true })
+        await announceStatus(SPARSE, 'error')
+        expect(failed()).toEqual([])
+        await reveal()
+        expect(showing('loading')).toEqual([SPARSE])
+
+        await emit('layers:loadingChanged', { layerName: SPARSE, loading: false })
+        expect(failed()).toEqual([SPARSE])
+    })
+
+    test('a switched-off layer shows nothing until it is switched on', async () => {
+        visible = { [SPARSE]: false, [CONTINUOUS]: true }
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        expect(titlesIn()).toEqual(['Sparse', 'Continuous'])
+        expect(failed()).toEqual([])
+
+        visible = { [SPARSE]: true, [CONTINUOUS]: true }
+        await emit('layer:visibilityChange', { layerName: SPARSE, visible: true })
+        await settle()
+        expect(failed()).toEqual([SPARSE])
+    })
+
+    test('asks core to reload the layer, and follows what it then reports', async () => {
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        const popover = await openStatus(SPARSE)
+        const reload = popover.querySelector<HTMLButtonElement>(
+            '.blocks-layer-legend__status-reload',
+        )!
+        await act(async () => reload.click())
+        expect(reloads).toEqual([SPARSE])
+
+        await emit('layers:loadingChanged', { layerName: SPARSE, loading: true })
+        await reveal()
+        expect(showing('loading')).toEqual([SPARSE])
+        await announceStatus(SPARSE, 'ok')
+        await emit('layers:loadingChanged', { layerName: SPARSE, loading: false })
+        expect(loaded()).toEqual([SPARSE])
+    })
+
+    test('clears the mark when core forgets the layer\'s health', async () => {
+        loadStatusAnswer = { [CONTINUOUS]: { status: 'ok', message: null } }
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+
+        await emit(LOAD_STATUS, { layerName: SPARSE, status: null, message: null })
+        await emit(LOAD_STATUS, { layerName: CONTINUOUS, status: null, message: null })
+        expect(failed()).toEqual([])
+        expect(loaded()).toEqual([])
+        expect(
+            mounted!.container.querySelectorAll('.blocks-layer-legend--error').length,
+        ).toBe(0)
+    })
+
+    test('puts into words the summary core gives of a layer\'s requests', async () => {
+        await mountAdapter()
+        await emit(LOAD_STATUS, {
+            layerName: SPARSE,
+            status: 'error',
+            message: ENGINE_DETAIL,
+            summary: { loaded: 0, empty: {}, failed: { 503: 4 } },
+        })
+        const popover = await openStatus(SPARSE)
+        expect(
+            popover.querySelector('.blocks-layer-legend__status-message')!.textContent,
+        ).toBe("The service's gateway couldn't reach it (503), even after retrying.")
+        expect(document.body.innerHTML).not.toContain('tiles.test')
+    })
+
+    test('marks a layer core says has no data in view, until it has', async () => {
+        await mountAdapter()
+        const say = (inView: string) =>
+            emit(LOAD_STATUS, { layerName: SPARSE, status: 'ok', message: null, inView })
+        const name = () =>
+            mounted!.container
+                .querySelector(`[data-legend-id="${SPARSE}"] .blocks-layer-legend__status-btn`)!
+                .getAttribute('aria-label')
+
+        await say('empty')
+        expect(flagged()).toEqual([SPARSE])
+        expect(name()).toBe('Sparse: no data in this view')
+
+        await say('data')
+        expect(flagged()).toEqual([])
+        expect(loaded()).toEqual([SPARSE])
+    })
+
+    // A layer with no tracked requests is neither loading nor of any health
+    // between its reload starting and the outcome.
+    test('keeps the popover, and focus in it, through a reload that announces no loading', async () => {
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        const popover = await openStatus(SPARSE)
+        const reload = popover.querySelector<HTMLButtonElement>(
+            '.blocks-layer-legend__status-reload',
+        )!
+        expect(document.activeElement).toBe(reload)
+
+        await act(async () => reload.click())
+        await emit(LOAD_STATUS, { layerName: SPARSE, status: null, message: null })
+        expect(document.body.contains(reload)).toBe(true)
+        expect(document.activeElement).toBe(reload)
+        await reveal()
+        expect(showing('loading')).toEqual([SPARSE])
+        expect(document.activeElement).toBe(reload)
+
+        await announceStatus(SPARSE, 'ok')
+        expect(loaded()).toEqual([SPARSE])
+        expect(document.activeElement).toBe(reload)
+    })
+
+    // A layer with no tile in view asks for nothing, so core, which forgets
+    // a layer's health only once it asks, announces nothing at all.
+    test('gives up waiting on a reload core never answers for', async () => {
+        vi.useFakeTimers()
+        try {
+            mounted = await mount(<MMGISLayerManagerAdapter />)
+            await act(async () => vi.advanceTimersByTimeAsync(0))
+            await announceStatus(SPARSE, 'error')
+            const popover = await openStatus(SPARSE)
+            await act(async () =>
+                popover
+                    .querySelector<HTMLButtonElement>('.blocks-layer-legend__status-reload')!
+                    .click(),
+            )
+            await act(async () => vi.advanceTimersByTimeAsync(4000))
+            expect(showing('loading')).toEqual([SPARSE])
+
+            await act(async () => vi.advanceTimersByTimeAsync(1000))
+            expect(showing('loading')).toEqual([])
+            expect(failed()).toEqual([SPARSE])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    test('says so when core turns a reload down, and leaves the row as it was', async () => {
+        reloadAnswer = false
+        await mountAdapter()
+        await announceStatus(SPARSE, 'error')
+        const popover = await openStatus(SPARSE)
+        await act(async () =>
+            popover
+                .querySelector<HTMLButtonElement>('.blocks-layer-legend__status-reload')!
+                .click(),
+        )
+        await reveal()
+
+        expect(popover.textContent).toContain("This layer can't be reloaded.")
+        expect(failed()).toEqual([SPARSE])
+        expect(showing('loading')).toEqual([])
+    })
+
+    test('drops its subscription on unmount', async () => {
+        await mountAdapter()
+        expect(listeners.get(LOAD_STATUS)?.size).toBe(1)
+
+        await mounted!.unmount()
+        mounted = null
+        expect(listeners.get(LOAD_STATUS)?.size ?? 0).toBe(0)
     })
 })
 
