@@ -29,6 +29,7 @@ import {
 } from '../Layers_/tileLayerSource'
 import { makeDeckCOGRefresher } from '../Layers_/deckCOGRefresher'
 import { handOffLayerToEngine } from '../Layers_/engineLayerHandoff'
+import { trackLeafletLoading } from './leafletLoadingTracker'
 import { vectorTileHighlightOptions } from '../Layers_/deckVectorTileHighlight'
 import { Kinds } from '../../../pre/tools'
 import DataShaders from '../../Ancillary/DataShaders'
@@ -892,6 +893,16 @@ function queryRenderedFeaturesAt(engine, latlng, radius, layers) {
 }
 
 /**
+ * The request tracker a tile layer's builder hands its engine, so the layer
+ * reads as loading while its tiles are in flight. Main map only: a comparison
+ * map's requests leave the layer idle.
+ */
+function layerRequestTracker(layerObj, ctx) {
+    if (ctx.default !== true) return undefined
+    return () => L_.trackLayerRequest(layerObj.name)
+}
+
+/**
  * Hand a layer that has just been built to the main map's engine, in the
  * state the mission configured it. See handOffLayerToEngine. Layers that were
  * never built — a header, a globe-only model, a failed load — are ignored
@@ -1743,6 +1754,7 @@ async function makeTileLayer(layerObj, mapContext = null) {
             maxNativeZoom: parseInt(layerObj.maxNativeZoom),
             maxZoom: parseInt(layerObj.maxZoom),
             tileElevation,
+            trackRequest: layerRequestTracker(layerObj, ctx),
             nativeOptions:
                 tileFormat === 'wms'
                     ? {
@@ -1892,6 +1904,10 @@ async function makeTileLayer(layerObj, mapContext = null) {
 
         L_.setGlobalLoaded(layerObj.name)
     })
+    // After the handlers above, whose off() calls would drop these.
+    const trackRequest = layerRequestTracker(layerObj, ctx)
+    if (trackRequest)
+        trackLeafletLoading(ctx.layerRegistry.layer[layerObj.name], trackRequest)
     allLayersLoaded()
 }
 
@@ -1932,6 +1948,7 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
                 layerObj.legend ?? layerObj.variables?.legend
             ),
             interactive: true,
+            trackRequest: layerRequestTracker(layerObj, ctx),
             nativeOptions: {
                 // Both props together: deck's MVTLayer highlights through the
                 // id key, so the flag alone highlights nothing.
@@ -2119,6 +2136,10 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
 
     L_.layers.layer[layerObj.name].vtId = layerObj.style.vtId
     L_.layers.layer[layerObj.name].vtKey = layerObj.style.vtKey
+
+    const trackRequest = layerRequestTracker(layerObj, ctx)
+    if (trackRequest)
+        trackLeafletLoading(L_.layers.layer[layerObj.name], trackRequest)
 
     L_.setLayerOpacity(layerObj.name, L_.layers.opacity[layerObj.name])
 

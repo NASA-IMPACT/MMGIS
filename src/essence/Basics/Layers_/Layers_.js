@@ -65,6 +65,11 @@ import $ from 'jquery'
 // Provider cleanup functions for re-initialization
 let _providerCleanups = []
 
+// Layer name -> { count } of tile requests in flight. A layer's removal drops
+// its record, so requests from before it cannot count against a layer added
+// back under the same name.
+const layerRequests = {}
+
 // Resolved at call time so an open-ended "now" is fresh on every ask.
 // `interval` is the layer's parsed `time.interval` (a Duration), or null
 // when it declares none or an unparseable one — a plugin reads the cadence
@@ -514,6 +519,9 @@ const L_ = {
         // Name -> { status: 'ok' | 'error', message } as reported by the map
         // engine's request hooks. Written only via L_.setLayerLoadStatus.
         loadStatus: {},
+        // Name -> true while the main map has tile requests in flight for
+        // the layer; absent otherwise. Written only via L_.trackLayerRequest.
+        loading: {},
         // Name -> LayerDataCoverage: whether the layer's requests are being
         // suppressed for lack of data at the current time, and the declared
         // coverage that decided it. Written only via
@@ -937,6 +945,12 @@ const L_ = {
                                   null
                             : L_.layers.loadStatus
                     )
+                ),
+                // Layers with tile requests in flight, name -> true; an idle
+                // layer is absent. Live updates broadcast as
+                // 'layers:loadingChanged'.
+                window.mmgisAPI.provide('layers:getLoading', () =>
+                    detached(L_.layers.loading)
                 ),
                 // Whether each layer's requests are being suppressed for
                 // lack of data at the current time, with the coverage that
@@ -2716,6 +2730,35 @@ const L_ = {
                 message,
             })
     },
+    // Marks one tile request for a layer as started and returns the function
+    // that marks it settled; calling that again does nothing. The layer reads
+    // as loading while any are outstanding, and 'layers:loadingChanged' is
+    // broadcast only when that flips. A settle that arrives after the layer
+    // was removed changes nothing.
+    trackLayerRequest: function (name) {
+        const requests = (layerRequests[name] ??= { count: 0 })
+        requests.count += 1
+        if (requests.count === 1) L_._setLayerLoading(name, true)
+        let settled = false
+        return function () {
+            if (settled) return
+            settled = true
+            if (layerRequests[name] !== requests) return
+            requests.count -= 1
+            if (requests.count > 0) return
+            delete layerRequests[name]
+            L_._setLayerLoading(name, false)
+        }
+    },
+    _setLayerLoading: function (name, loading) {
+        if (loading) L_.layers.loading[name] = true
+        else delete L_.layers.loading[name]
+        if (window.mmgisAPI)
+            window.mmgisAPI.emit('layers:loadingChanged', {
+                layerName: name,
+                loading,
+            })
+    },
     // A layer's data-coverage record. Always stored — the request handler
     // serves the freshest window — but announced only when the verdict or
     // the coverage itself changes: every time step re-evaluates every
@@ -4309,6 +4352,8 @@ const L_ = {
         L_.layers.dataFlat = []
         L_._layersLoaded = []
         L_.layers.loadStatus = {}
+        // L_.layers.loading is kept: the layers the engine holds survive a
+        // reset, so their requests are still in flight and still settle.
         // The verdicts are re-derived on the next assessment. coverageHidden
         // is kept: it records what the engine was told, and the layers the
         // engine holds survive a reset untouched.
@@ -4441,6 +4486,11 @@ const L_ = {
                 delete L_.layers.loadStatus[layerUUID]
                 delete L_.layers.dataCoverage[layerUUID]
                 delete L_.layers.coverageHidden[layerUUID]
+                // Requests still out are forgotten, so their settles count
+                // for nothing; subscribers hear the layer go idle.
+                delete layerRequests[layerUUID]
+                if (L_.layers.loading[layerUUID])
+                    L_._setLayerLoading(layerUUID, false)
             }
         }
     },

@@ -35,6 +35,7 @@ beforeEach(() => {
     L_.layers.opacity = { [ALPHA]: 1, [BRAVO]: 0.5 }
     L_.layers.listed = { [BRAVO]: false }
     L_.layers.loadStatus = { [ALPHA]: { status: 'ok', message: null } }
+    L_.layers.loading = { [ALPHA]: true }
     L_.layers.dataCoverage = {
         [ALPHA]: { outOfDataRange: false, coverage: { start: '2026-01-01' } },
     }
@@ -59,6 +60,7 @@ afterAll(() => {
     L_.layers.opacity = {}
     L_.layers.listed = {}
     L_.layers.loadStatus = {}
+    L_.layers.loading = {}
     L_.layers.dataCoverage = {}
 })
 
@@ -120,6 +122,15 @@ const READS = [
         () => L_.layers.loadStatus[ALPHA],
         (answer) => {
             answer.status = 'error'
+        },
+    ],
+    [
+        'layers:getLoading',
+        undefined,
+        () => L_.layers.loading,
+        (answer) => {
+            delete answer[ALPHA]
+            answer[BRAVO] = true
         },
     ],
     [

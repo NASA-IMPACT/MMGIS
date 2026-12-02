@@ -241,6 +241,21 @@ async function fetchImageTile(
     })
 }
 
+/**
+ * Runs one layer request inside the caller's `trackRequest` bracket: the
+ * request counts as in flight from here until it settles, however it settles,
+ * which spans any retry waits inside it.
+ */
+function tracked<T>(
+    trackRequest: (() => () => void) | undefined,
+    request: () => T | Promise<T>
+): T | Promise<T> {
+    if (!trackRequest) return request()
+    const done = trackRequest()
+    // Async so a request that throws before returning still reaches `done`.
+    return (async () => request())().finally(done)
+}
+
 type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
 
 type MvtLoadOptions = {
@@ -605,7 +620,9 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // A tile raised to an elevation has height of its own.
                 ...(Number.isFinite(tileElevation) ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
                 getTileData: (tile: { url?: string | null; signal?: AbortSignal }) =>
-                    fetchImageTile(tile.url, tile.signal),
+                    tracked(o.trackRequest, () =>
+                        fetchImageTile(tile.url, tile.signal)
+                    ),
                 onTileError: (error: Error) => {
                     console.warn(
                         `DeckGL tile request failed for layer '${id}':`,
@@ -765,7 +782,8 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // Asks again for a tile the service turned away for a passing
                 // reason, which deck.gl would otherwise keep as failed for as
                 // long as the tile stays cached.
-                fetch: mvtFetch,
+                fetch: (url: string, context: Record<string, unknown>) =>
+                    tracked(o.trackRequest, () => mvtFetch(url, context)),
                 ...nativeOptions,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker

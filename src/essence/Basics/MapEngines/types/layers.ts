@@ -58,6 +58,13 @@ export interface TileLayerOptions extends LayerOptions {
     /** 'wms' => deck.gl WMSLayer; else a {z}/{x}/{y} url template. */
     tileformat?: string
     nativeOptions?: Record<string, unknown>
+    /**
+     * Called as each request for the layer's tiles starts; the function it
+     * returns is called once when that request settles, however it settles.
+     * Tells the caller whether the layer has requests in flight. Honoured by
+     * engines that issue tile requests themselves.
+     */
+    trackRequest?: () => () => void
 }
 
 /**
@@ -116,6 +123,13 @@ export interface VectorTileLayerOptions extends LayerOptions {
     maxNativeZoom?: number
     attribution?: string
     nativeOptions?: Record<string, unknown>
+    /**
+     * Called as each request for the layer's tiles starts; the function it
+     * returns is called once when that request settles, however it settles.
+     * Tells the caller whether the layer has requests in flight. Honoured by
+     * engines that issue tile requests themselves.
+     */
+    trackRequest?: () => () => void
 }
 
 /**
