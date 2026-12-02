@@ -42,9 +42,7 @@ describe('the loading indicator on a layer row', () => {
         const { container } = mounted
         expect(indicators(container)).toHaveLength(1)
         expect(indicators(container)[0].getAttribute('role')).toBe('status')
-        expect(indicators(container)[0].getAttribute('aria-label')).toBe(
-            'Busy is loading',
-        )
+        expect(indicators(container)[0].textContent).toBe('Busy is loading')
 
         const checkbox = container.querySelector<HTMLInputElement>(
             '[data-legend-id="Busy"] .blocks-layer-legend__checkbox',
@@ -68,6 +66,23 @@ describe('the loading indicator on a layer row', () => {
             'blocks-layer-legend__title',
         )
         expect(indicator.previousElementSibling!.textContent).toBe('Busy')
+    })
+
+    // A live region announces its text, so the words are in the status element
+    // and the ring, which says nothing, is kept from assistive tech.
+    test('carries its announcement as text and hides the ring', async () => {
+        mounted = await mount(
+            <LayerManagerPanel layers={[layer('Busy', true, true)]} />,
+        )
+        const [indicator] = indicators(mounted.container)
+        const ring = indicator.querySelector('.blocks-layer-legend__loading-ring')!
+        const text = indicator.querySelector('.blocks-layer-legend__loading-text')!
+
+        expect(indicator.hasAttribute('aria-label')).toBe(false)
+        expect(ring.getAttribute('aria-hidden')).toBe('true')
+        expect(ring.textContent).toBe('')
+        expect(text.textContent).toBe('Busy is loading')
+        expect(text.hasAttribute('aria-hidden')).toBe(false)
     })
 
     // It offers no action, so it stays out of the tab order, with no focus to
