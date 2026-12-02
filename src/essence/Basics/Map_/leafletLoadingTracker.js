@@ -1,38 +1,51 @@
 /**
- * Reports a Leaflet grid layer's tiles as one request in flight, from the
- * first tile it starts until none is left unfinished.
+ * Reports each of a Leaflet grid layer's tiles as a request, from the tile
+ * starting to its loading ('ok'), failing ('error') or being dropped (no
+ * outcome).
  *
- * Tiles are followed one by one rather than through 'loading' and 'load':
  * Leaflet drops the unfinished tiles of a zoom level it has left without an
- * event, and never fires 'load' when no other tile is outstanding. A dropped
- * tile has left the document, which is checked each time the map comes to
- * rest and when the layer leaves it.
+ * event. A dropped tile has left the document, which is checked each time the
+ * map comes to rest and when the layer leaves it.
+ *
+ * Leaflet gives a failed image no status, so a tile the service holds nothing
+ * for counts as failed. A layer whose tile events do not tell loaded from
+ * failed passes `reportsOutcome` false and reports none.
  *
  * @param {L.GridLayer} layer - A tile or vector-grid layer.
  * @param {L.Map} map - The map the layer is shown on.
- * @param {() => () => void} trackRequest - Starts a request, returns its end.
+ * @param {() => (outcome?: string) => void} trackRequest - Starts a request,
+ *   returns its end.
+ * @param {boolean} [reportsOutcome]
  */
-export function trackLeafletLoading(layer, map, trackRequest) {
-    const unfinished = new Set()
-    let done = null
-    const settle = () => {
-        for (const tile of unfinished)
-            if (!tile.isConnected) unfinished.delete(tile)
-        if (unfinished.size > 0) return
-        done?.()
-        done = null
+export function trackLeafletLoading(
+    layer,
+    map,
+    trackRequest,
+    reportsOutcome = true
+) {
+    // Tile element -> the end of its request.
+    const open = new Map()
+    const end = (tile, outcome) => {
+        const done = open.get(tile)
+        if (!done) return
+        open.delete(tile)
+        if (reportsOutcome && outcome) done(outcome)
+        else done()
+    }
+    const endDropped = () => {
+        for (const tile of open.keys()) if (!tile.isConnected) end(tile)
     }
     layer.on('tileloadstart', ({ tile }) => {
-        unfinished.add(tile)
-        done ??= trackRequest()
+        end(tile)
+        open.set(tile, trackRequest())
     })
-    layer.on('tileload tileerror tileunload', ({ tile }) => {
-        unfinished.delete(tile)
-        settle()
-    })
-    layer.on('add', () => map.on('moveend', settle))
+    layer.on('tileload', ({ tile }) => end(tile, 'ok'))
+    layer.on('tileerror', ({ tile }) => end(tile, 'error'))
+    layer.on('tileunload', ({ tile }) => end(tile))
+    layer.on('tileload tileerror tileunload', endDropped)
+    layer.on('add', () => map.on('moveend', endDropped))
     layer.on('remove', () => {
-        map.off('moveend', settle)
-        settle()
+        map.off('moveend', endDropped)
+        endDropped()
     })
 }

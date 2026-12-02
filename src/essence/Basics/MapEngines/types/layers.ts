@@ -2,12 +2,40 @@ import { LatLngLike, BoundsLike } from './geometry'
 import { LayerType } from './engine'
 
 /**
- * Called as each request for a layer's tiles starts; the function it returns
- * is called once when that request settles, however it settles. Tells the
- * caller whether the layer has requests in flight. Honoured by engines that
- * issue tile requests themselves.
+ * How one request for a layer's data ended, once any retries were spent:
+ * 'ok' with content, 'empty' where the service holds nothing (a tile outside
+ * a regional dataset's coverage), 'error' when it could not be reached or
+ * turned the request away. A request that was aborted has no outcome.
  */
-export type TrackRequest = () => () => void
+export type RequestOutcome = 'ok' | 'empty' | 'error'
+
+/**
+ * What lay behind an 'empty' or 'error' outcome: the response's status code,
+ * 'non-image' for a page served where a tile was asked for, or 'network' for
+ * a request that got no response. Absent where the engine cannot tell.
+ */
+export type RequestReason = number | 'non-image' | 'network'
+
+/**
+ * Called as each request for a layer's tiles starts; the function it returns
+ * is called once when that request settles, however it settles, with its
+ * outcome and the reason behind it. Tells the caller whether the layer has
+ * requests in flight and how they fared. Honoured by engines that issue tile
+ * requests themselves.
+ */
+export type TrackRequest = () => (
+    outcome?: RequestOutcome,
+    reason?: RequestReason
+) => void
+
+/**
+ * Called each time the tiles a layer has in view have all settled, with
+ * whether any of them holds data: false where the service held nothing for
+ * every one, null where that cannot be said (a tile failed, or its outcome is
+ * not known). Honoured by engines that can tell an empty tile from a failed
+ * one.
+ */
+export type ReportViewport = (hasData: boolean | null) => void
 
 /**
  * Base layer options shared across all layer types.
@@ -67,6 +95,7 @@ export interface TileLayerOptions extends LayerOptions {
     tileformat?: string
     nativeOptions?: Record<string, unknown>
     trackRequest?: TrackRequest
+    reportViewport?: ReportViewport
 }
 
 /**
@@ -126,6 +155,7 @@ export interface VectorTileLayerOptions extends LayerOptions {
     attribution?: string
     nativeOptions?: Record<string, unknown>
     trackRequest?: TrackRequest
+    reportViewport?: ReportViewport
 }
 
 /**

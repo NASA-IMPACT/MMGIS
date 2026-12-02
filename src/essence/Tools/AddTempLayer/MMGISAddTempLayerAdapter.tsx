@@ -36,7 +36,7 @@ const hideSelf = () => {
 export function MMGISAddTempLayerAdapter() {
     // Engine-reported load failure for the most recently added layer. Layers
     // are added optimistically; the engine's request hooks broadcast the real
-    // outcome and we surface it in the form. An 'ok' report clears it.
+    // outcome and we surface it in the form. Any other report clears it.
     const [engineError, setEngineError] = useState<string | null>(null)
     const lastAddedRef = useRef<string | null>(null)
 

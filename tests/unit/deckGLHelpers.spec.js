@@ -14,6 +14,7 @@ import {
     buildDeckLayer,
     hexToRgba,
     isImageTileResponse,
+    wmsLoadReporter,
     resolveMvtWorkerUrl,
 } from '../../src/essence/Basics/MapEngines/Adapters/DeckGLHelpers.ts'
 
@@ -24,6 +25,24 @@ const tileResponse = (ok, status, contentType) => ({
 })
 
 test.describe('DeckGLHelpers', () => {
+    // deck.gl announces a WMS load only for the newest request, but an error
+    // for any.
+    test.describe('wmsLoadReporter', () => {
+        test('passes over an error from a request older than one that loaded', () => {
+            const report = vi.fn()
+            const { onImageLoad, onImageLoadError } = wmsLoadReporter(report)
+            const down = new Error('down')
+
+            onImageLoadError(1, down)
+            onImageLoad(3)
+            onImageLoadError(2, down)
+            expect(report.mock.calls).toEqual([[down], [null]])
+
+            onImageLoadError(4, down)
+            expect(report.mock.calls).toEqual([[down], [null], [down]])
+        })
+    })
+
     test.describe('resolveLatLng', () => {
         test('accepts [lat, lng] tuple', () => {
             expect(resolveLatLng([40, -120])).toEqual({ lat: 40, lng: -120 })
@@ -387,6 +406,153 @@ test.describe('DeckGLHelpers', () => {
                     expect(done).toHaveBeenCalledTimes(1)
                 })
 
+                test.describe('settles with how the request ended', () => {
+                    const settledWith = async (fetch, signal) => {
+                        vi.stubGlobal('fetch', fetch)
+                        const tile = Promise.resolve(trackedTile(signal)).catch(() => {})
+                        await vi.advanceTimersByTimeAsync(30000)
+                        await tile
+                        return done.mock.calls
+                    }
+                    const answers = (response) => vi.fn().mockImplementation(async () => response())
+
+                    test.each([
+                        ['an image', png, ['ok']],
+                        // Regional data has no tiles outside its coverage.
+                        ['no tile there (404)', () => tileResponse(false, 404, 'text/plain'), ['empty', 404]],
+                        ['no tile there (204)', () => tileResponse(true, 204, null), ['empty', 204]],
+                        ['a page where a tile was asked for', () => tileResponse(true, 200, 'text/html'), ['empty', 'non-image']],
+                        // Not retried and not an image, so it draws as absent.
+                        ['a server error (500)', () => tileResponse(false, 500, 'text/html'), ['error', 500]],
+                        ['a refusal (403)', () => tileResponse(false, 403, 'text/plain'), ['error', 403]],
+                        ['a refusal that outlasts the retries (503)', turnedAway, ['error', 503]],
+                    ])('%s', async (_name, response, outcome) => {
+                        expect(await settledWith(answers(response))).toEqual([outcome])
+                    })
+
+                    test('a tile turned away once and then loaded is ok', async () => {
+                        const fetch = vi.fn()
+                            .mockResolvedValueOnce(turnedAway())
+                            .mockResolvedValueOnce(png())
+                        expect(await settledWith(fetch)).toEqual([['ok']])
+                    })
+
+                    test('a service that cannot be reached is an error', async () => {
+                        const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+                        expect(await settledWith(fetch)).toEqual([
+                            ['error', 'network'],
+                        ])
+                    })
+
+                    test('an image the browser cannot decode is an error', async () => {
+                        createImageBitmap.mockRejectedValue(new Error('bad image'))
+                        expect(await settledWith(answers(png))).toEqual([['error']])
+                    })
+
+                    test.each([
+                        ['an abort error', () => new DOMException('aborted', 'AbortError')],
+                        ['whatever the fetch threw', () => new TypeError('Failed to fetch')],
+                    ])('an aborted request has no outcome, given %s', async (_name, thrown) => {
+                        const ac = new AbortController()
+                        const fetch = vi.fn().mockImplementation(async () => {
+                            ac.abort()
+                            throw thrown()
+                        })
+                        expect(await settledWith(fetch, ac.signal)).toEqual([[]])
+                    })
+                })
+
+                // deck.gl calls onViewportLoad with the tiles in view once
+                // each has settled. A spell asks only for the tiles newly
+                // needed, so the view is judged from all of them.
+                test.describe('says whether the tiles in view hold data', () => {
+                    const at = (x) => ({ x, y: 0, z: 1 })
+                    let reportViewport
+                    let props
+                    const build = (nativeOptions) => {
+                        reportViewport = vi.fn()
+                        props = buildDeckLayer('tile-view', {
+                            type: 'tile',
+                            url: 'https://example.com/tiles/{z}/{x}/{y}.png',
+                            reportViewport,
+                            nativeOptions,
+                        }).props
+                    }
+                    // Loads the tile at each x with the response given for it.
+                    const load = async (responses) => {
+                        for (const [x, response] of Object.entries(responses)) {
+                            vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => response()))
+                            const tile = Promise.resolve(
+                                props.getTileData({ url: TILE, index: at(Number(x)) })
+                            ).catch(() => {})
+                            await vi.advanceTimersByTimeAsync(30000)
+                            await tile
+                        }
+                    }
+                    const view = (...xs) => props.onViewportLoad(xs.map((x) => ({ index: at(x) })))
+                    const missing = () => tileResponse(false, 404, 'text/plain')
+                    const broken = () => tileResponse(false, 500, 'text/plain')
+
+                    test('none, where the service held nothing for any of them', async () => {
+                        build()
+                        await load({ 0: missing, 1: () => tileResponse(true, 204, null) })
+                        view(0, 1)
+                        expect(reportViewport.mock.calls).toEqual([[false]])
+                    })
+
+                    test('some, after a pan whose new tiles are empty beside ones with data', async () => {
+                        build()
+                        await load({ 0: png })
+                        view(0)
+                        await load({ 1: missing })
+                        view(0, 1)
+                        expect(reportViewport.mock.calls).toEqual([[true], [true]])
+                    })
+
+                    test('nothing either way where a tile failed and none loaded', async () => {
+                        build()
+                        await load({ 0: missing, 1: broken })
+                        view(0, 1)
+                        expect(reportViewport.mock.calls).toEqual([[null]])
+                    })
+
+                    test('nothing either way for tiles it has no outcome for', async () => {
+                        build()
+                        view(0)
+                        view()
+                        expect(reportViewport.mock.calls).toEqual([[null], [null]])
+                    })
+
+                    // deck.gl drops tiles on a reload without a word, so
+                    // only the tiles last in view are remembered.
+                    test('forgets a tile that has left the view', async () => {
+                        build()
+                        await load({ 0: png, 1: missing })
+                        view(1)
+                        view(0, 1)
+                        expect(reportViewport.mock.calls).toEqual([[false], [null]])
+                    })
+
+                    test('calls the handler a caller passed of its own', async () => {
+                        const native = { onViewportLoad: vi.fn() }
+                        build(native)
+                        const tiles = [{ index: at(0) }]
+                        props.onViewportLoad(tiles)
+                        expect(native.onViewportLoad).toHaveBeenCalledWith(tiles)
+                        expect(reportViewport).toHaveBeenCalledTimes(1)
+                    })
+
+                    test('leaves a caller\'s handlers alone with nothing to report to', () => {
+                        const onViewportLoad = vi.fn()
+                        const layer = buildDeckLayer('tile-view', {
+                            type: 'tile',
+                            url: 'https://example.com/tiles/{z}/{x}/{y}.png',
+                            nativeOptions: { onViewportLoad },
+                        })
+                        expect(layer.props.onViewportLoad).toBe(onViewportLoad)
+                    })
+                })
+
                 // deck.gl aborts each loading tile of a layer that leaves its
                 // layer list, which is how the engine switches a layer off.
                 test('a request deck.gl aborts mid-retry is settled', async () => {
@@ -617,6 +783,38 @@ test.describe('DeckGLHelpers', () => {
                 expect(mvtLayer({ fetch: own }).props.fetch).toBe(own)
             })
 
+            // MVTLayer names the tile in the loader options it hands the fetch.
+            test('says whether the tiles in view hold data, and calls a caller\'s own handler', async () => {
+                spyOnDefaultFetch()
+                const reportViewport = vi.fn()
+                const onViewportLoad = vi.fn()
+                const { props } = buildDeckLayer('mvt-view', {
+                    type: 'vectortile',
+                    url: 'https://example.com/tiles/{z}/{x}/{y}.mvt',
+                    reportViewport,
+                    nativeOptions: { onViewportLoad },
+                })
+                const at = (x) => ({ x, y: 0, z: 1 })
+                const load = async (x, response) => {
+                    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => response()))
+                    const context = tileContext()
+                    context.loadOptions.mvt.tileIndex = at(x)
+                    const tile = Promise.resolve(props.fetch(TILE, context)).catch(() => {})
+                    await vi.advanceTimersByTimeAsync(30000)
+                    await tile
+                }
+                const view = (...xs) => xs.map((x) => ({ index: at(x) }))
+
+                await load(0, () => tileResponse(false, 404, 'text/plain'))
+                await load(1, () => tileResponse(true, 204, null))
+                props.onViewportLoad(view(0, 1))
+                await load(2, pbf)
+                props.onViewportLoad(view(1, 2))
+
+                expect(reportViewport.mock.calls).toEqual([[false], [true]])
+                expect(onViewportLoad).toHaveBeenCalledTimes(2)
+            })
+
             test.describe('tracked by the caller', () => {
                 let done
                 let trackRequest
@@ -646,6 +844,68 @@ test.describe('DeckGLHelpers', () => {
                     expect(await p).toBe(ok)
                     expect(trackRequest).toHaveBeenCalledTimes(1)
                     expect(done).toHaveBeenCalledTimes(1)
+                })
+
+                test.describe('settles with how the request ended', () => {
+                    const settledWith = async (fetch, context) => {
+                        spyOnDefaultFetch()
+                        vi.stubGlobal('fetch', fetch)
+                        const request = Promise.resolve(
+                            trackedFetch(TILE, context ?? tileContext())
+                        ).catch(() => {})
+                        await vi.advanceTimersByTimeAsync(30000)
+                        await request
+                        return done.mock.calls
+                    }
+                    const answers = (response) => vi.fn().mockImplementation(async () => response())
+
+                    test.each([
+                        ['a tile', pbf, ['ok']],
+                        // Regional data has no tiles outside its coverage.
+                        ['no tile there (404)', () => tileResponse(false, 404, 'text/plain'), ['empty', 404]],
+                        ['no tile there (204)', () => tileResponse(true, 204, null), ['empty', 204]],
+                        ['a server error (500)', () => tileResponse(false, 500, 'text/plain'), ['error', 500]],
+                        ['a refusal that outlasts the retries (503)', turnedAway, ['error', 503]],
+                    ])('%s', async (_name, response, outcome) => {
+                        expect(await settledWith(answers(response))).toEqual([outcome])
+                    })
+
+                    test('a tile turned away once and then loaded is ok', async () => {
+                        const fetch = vi.fn()
+                            .mockResolvedValueOnce(turnedAway())
+                            .mockResolvedValueOnce(pbf())
+                        expect(await settledWith(fetch)).toEqual([['ok']])
+                    })
+
+                    test('a service that cannot be reached is an error', async () => {
+                        const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+                        expect(await settledWith(fetch)).toEqual([
+                            ['error', 'network'],
+                        ])
+                    })
+
+                    test('an aborted request has no outcome', async () => {
+                        const ac = new AbortController()
+                        const fetch = vi.fn().mockImplementation(async () => {
+                            ac.abort()
+                            throw new DOMException('aborted', 'AbortError')
+                        })
+                        expect(await settledWith(fetch, tileContext(ac.signal))).toEqual([[]])
+                    })
+
+                    // What MVTLayer hands the fetch prop for a TileJSON document.
+                    const tileJson = { propName: 'data', layer: {}, loadOptions: {} }
+
+                    test('a TileJSON that fails to load is an error', async () => {
+                        const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+                        expect(await settledWith(fetch, tileJson)).toEqual([
+                            ['error'],
+                        ])
+                    })
+
+                    test('a TileJSON that loads leaves the verdict to the tiles', async () => {
+                        expect(await settledWith(answers(pbf), tileJson)).toEqual([[]])
+                    })
                 })
             })
         })

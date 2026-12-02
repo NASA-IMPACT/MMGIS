@@ -65,10 +65,43 @@ import $ from 'jquery'
 // Provider cleanup functions for re-initialization
 let _providerCleanups = []
 
-// Layer name -> { count, idleTimer } for its tile requests in flight. A
-// layer's removal drops its record, so requests from before it cannot count
-// against a layer added back under the same name.
+// Layer name -> its tile requests in flight and how its requests have fared
+// since its load verdict last started over. A layer's removal drops its
+// record, so requests from before it cannot count against a layer added back
+// under the same name.
 const layerRequests = {}
+
+// Layer name -> whether the tiles it has in view hold any data ('data' or
+// 'empty'), for a layer whose engine can tell. Absent where it cannot.
+const layerViewData = {}
+
+const newRequestTally = () => ({ loaded: 0, empty: {}, failed: {} })
+
+const sameCounts = (a, b) =>
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => a[key] === b[key])
+
+// Whether two load-health records say the same thing.
+const sameLoadStatus = (a, b) =>
+    a.status === b.status &&
+    a.message === b.message &&
+    a.inView === b.inView &&
+    (a.summary == null) === (b.summary == null) &&
+    (a.summary == null ||
+        (a.summary.loaded === b.summary.loaded &&
+            sameCounts(a.summary.empty, b.summary.empty) &&
+            sameCounts(a.summary.failed, b.summary.failed)))
+
+// Adds one request's outcome to a tally. A request without one is not counted.
+function countRequest(tally, outcome, reason) {
+    if (outcome === 'ok') tally.loaded += 1
+    else if (outcome === 'empty' || outcome === 'error') {
+        const counts = outcome === 'empty' ? tally.empty : tally.failed
+        const key = reason ?? 'unknown'
+        counts[key] = (counts[key] ?? 0) + 1
+    }
+}
+
 // How long a layer with no requests left still reads as loading. An engine
 // that aborts one set of tiles issues the next a moment later, and the gap
 // between them is not the layer going idle.
@@ -428,6 +461,7 @@ async function refreshTileLayer(uuid, updateOptions) {
             ...(updateOptions || {}),
         }
 
+        L_.restartLayerVerdict(uuid)
         // Leaflet recompiles per tile from tileOptions; deck.gl bakes them in.
         // Neither is this caller's business.
         return L_.Map_.engine.refreshLayer(uuid, {
@@ -939,9 +973,12 @@ const L_ = {
                     window.mmgisAPI.removeLayer(layerUUID)
                 ),
                 // Engine-reported load health. With a layerUUID returns that
-                // layer's { status, message } (null if none reported yet);
+                // layer's { status, message } (null if none is held), with
+                // a `summary` of its requests where they are counted and
+                // `inView` where the engine can tell (see setLayerViewData);
                 // without, the whole name-keyed map. Live updates broadcast
-                // as 'layers:loadStatusChanged'.
+                // as 'layers:loadStatusChanged', with a null status when a
+                // layer's health is forgotten.
                 window.mmgisAPI.provide('layers:getLoadStatus', (layerUUID) =>
                     detached(
                         layerUUID != null
@@ -1679,7 +1716,15 @@ const L_ = {
 
         if (globeOnly != true) {
             if (!ignoreToggleStateChange) {
-                if (on) L_.layers.on[s.name] = false
+                if (on) {
+                    L_.layers.on[s.name] = false
+                    // A layer that tracks its requests asks for everything
+                    // again when switched back on, so its health starts over.
+                    if (layerRequests[s.name]) {
+                        L_.restartLayerVerdict(s.name)
+                        L_.setLayerLoadStatus(s.name, null)
+                    }
+                }
                 if (!on) L_.layers.on[s.name] = true
             }
 
@@ -2714,46 +2759,112 @@ const L_ = {
                 }
             )
     },
-    // Records engine-reported load health for a layer and broadcasts
-    // transitions on the bus. Engines call this from their request hooks
-    // (tile load/error, WMS image load/error, GeoJSON fetch), but the status
-    // is per LAYER, not per request: once a layer has loaded anything
-    // successfully it stays 'ok' — later individual failures (tiles outside
-    // a regional dataset's coverage, transient requests) don't flip it back.
-    // 'error' therefore means the layer has never loaded anything.
-    setLayerLoadStatus: function (name, status, message) {
+    // Records a layer's load health, the latest verdict on the layer as a
+    // whole, and broadcasts each change. A null status forgets what was held.
+    setLayerLoadStatus: function (name, status, message, summary) {
         message = message ?? null
         const prev = L_.layers.loadStatus[name]
-        if (prev && prev.status === 'ok' && status === 'error') return
-        if (prev && prev.status === status && prev.message === message) return
-        L_.layers.loadStatus[name] = { status, message }
+        if (status == null) {
+            if (!prev) return
+            delete L_.layers.loadStatus[name]
+        } else {
+            const inView = layerViewData[name]
+            const next = {
+                status,
+                message,
+                ...(summary && { summary }),
+                ...(inView && { inView }),
+            }
+            if (prev && sameLoadStatus(prev, next)) return
+            L_.layers.loadStatus[name] = next
+        }
         if (window.mmgisAPI)
             window.mmgisAPI.emit('layers:loadStatusChanged', {
                 layerName: name,
-                status,
-                message,
+                status: null,
+                message: null,
+                ...L_.layers.loadStatus[name],
             })
     },
-    // Marks one tile request for a layer as started and returns the idempotent
-    // function that marks it settled. 'layers:loadingChanged' is broadcast
-    // when the layer starts loading and when it has had none outstanding for
-    // LOADING_IDLE_GRACE_MS.
+    // Records whether the tiles a layer has in view hold any data (null
+    // where that cannot be said). It rides on the load health as `inView`,
+    // apart from the status: a layer with nothing to show here has not failed.
+    setLayerViewData: function (name, hasData) {
+        if (hasData == null) delete layerViewData[name]
+        else layerViewData[name] = hasData ? 'data' : 'empty'
+        const held = L_.layers.loadStatus[name]
+        if (held)
+            L_.setLayerLoadStatus(name, held.status, held.message, held.summary)
+    },
+    // Starts a layer's load verdict over, for a layer about to request
+    // something else (another time, a refresh, a reload). Requests already
+    // out no longer count.
+    restartLayerVerdict: function (name) {
+        const requests = layerRequests[name]
+        if (!requests) return
+        requests.epoch += 1
+        requests.tally = newRequestTally()
+        requests.spellEmpty = requests.spellOther = false
+    },
+    // Marks one tile request for a layer as started and returns the function
+    // that settles it, with its outcome and reason. The layer reads as
+    // loading until LOADING_IDLE_GRACE_MS after its last request settles.
+    //
+    // Outcomes are counted since the verdict last started over and give the
+    // load health with those counts as its summary: 'ok' once anything has
+    // loaded, 'error' when a spell ends with failures and nothing loaded.
+    // A spell of only empty tiles is 'ok'; one with no outcomes changes nothing.
     trackLayerRequest: function (name) {
-        const requests = (layerRequests[name] ??= { count: 0, idleTimer: null })
+        const requests = (layerRequests[name] ??= {
+            count: 0,
+            idleTimer: null,
+            epoch: 0,
+            tally: newRequestTally(),
+            // Whether the spell under way has seen an empty tile, and any
+            // other outcome.
+            spellEmpty: false,
+            spellOther: false,
+        })
         requests.count += 1
         if (requests.idleTimer != null) {
             clearTimeout(requests.idleTimer)
             requests.idleTimer = null
         } else if (requests.count === 1) L_._setLayerLoading(name, true)
+        const { epoch } = requests
         let settled = false
-        return function () {
+        return function (outcome, reason) {
             // A layer removed since, even one added back, is not this one.
             if (settled || layerRequests[name] !== requests) return
             settled = true
+            // One asked for before the verdict started over counts for nothing.
+            if (epoch === requests.epoch && outcome != null) {
+                countRequest(requests.tally, outcome, reason)
+                if (outcome === 'empty') requests.spellEmpty = true
+                else requests.spellOther = true
+                if (
+                    outcome === 'ok' &&
+                    L_.layers.loadStatus[name]?.status !== 'ok'
+                )
+                    L_.setLayerLoadStatus(name, 'ok')
+            }
             requests.count -= 1
             if (requests.count > 0) return
             requests.idleTimer = setTimeout(() => {
-                delete layerRequests[name]
+                requests.idleTimer = null
+                const { tally, spellEmpty, spellOther } = requests
+                requests.spellEmpty = requests.spellOther = false
+                const [failure] = Object.keys(tally.failed)
+                if (spellOther && tally.loaded === 0 && failure != null)
+                    L_.setLayerLoadStatus(
+                        name,
+                        'error',
+                        isNaN(failure)
+                            ? 'Tile request failed'
+                            : `Tile request turned away (${failure})`,
+                        structuredClone(tally)
+                    )
+                else if (spellEmpty || spellOther)
+                    L_.setLayerLoadStatus(name, 'ok', null, structuredClone(tally))
                 L_._setLayerLoading(name, false)
             }, LOADING_IDLE_GRACE_MS)
         }
@@ -4359,9 +4470,9 @@ const L_ = {
         L_._layersOrdered = []
         L_.layers.dataFlat = []
         L_._layersLoaded = []
-        L_.layers.loadStatus = {}
-        // L_.layers.loading is kept: the layers the engine holds survive a
-        // reset, so their requests are still in flight and still settle.
+        // L_.layers.loading and loadStatus are kept: the layers the engine
+        // holds survive a reset, so their requests are still in flight and
+        // still settle, and what they have loaded still stands.
         // The verdicts are re-derived on the next assessment. coverageHidden
         // is kept: it records what the engine was told, and the layers the
         // engine holds survive a reset untouched.
@@ -4491,7 +4602,8 @@ const L_ = {
                     L_._layersOrdered.splice(at, 1)
                     L_._layersLoaded.splice(at, 1)
                 }
-                delete L_.layers.loadStatus[layerUUID]
+                L_.setLayerLoadStatus(layerUUID, null)
+                delete layerViewData[layerUUID]
                 delete L_.layers.dataCoverage[layerUUID]
                 delete L_.layers.coverageHidden[layerUUID]
                 // Requests still out are forgotten, so their settles count

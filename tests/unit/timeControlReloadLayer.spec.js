@@ -39,6 +39,8 @@ vi.mock('../../src/essence/Basics/Layers_/Layers_', () => ({
             coverageHidden: {},
         },
         asLayerUUID: (name) => name,
+        restartLayerVerdict: vi.fn(),
+        setLayerLoadStatus: vi.fn(),
         // Mirrors the real getUrl's COG: prefix stripping (the resolved
         // file URL a deckRaster layer reads directly).
         getUrl: (type, url) => (url.startsWith('COG:') ? url.slice(4) : url),
@@ -261,6 +263,20 @@ describe('TimeControl.reloadLayer with the deck.gl engine', () => {
 
         expect(refreshLayer).not.toHaveBeenCalled()
         expect(layer.time.current).toBeUndefined()
+    })
+
+    // What the layer asked for at the time before says nothing about this one.
+    test('starts the layer\'s load verdict over before it refreshes', async () => {
+        const layer = makeNO2Layer('TileLayer')
+        registerDeckLayer(layer)
+        TimeControl.currentTime = '2026-06-01T00:00:00Z'
+
+        await TimeControl.reloadLayer(layer)
+
+        expect(L_.restartLayerVerdict).toHaveBeenCalledWith(layer.name)
+        expect(L_.restartLayerVerdict.mock.invocationCallOrder[0]).toBeLessThan(
+            refreshLayer.mock.invocationCallOrder[0]
+        )
     })
 
     test('stamps a layer it did refresh', async () => {

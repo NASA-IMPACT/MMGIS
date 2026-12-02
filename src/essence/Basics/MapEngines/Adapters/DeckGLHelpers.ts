@@ -29,7 +29,7 @@ import { FLAT_LAYER_PARAMETERS } from './flatLayerParameters'
 import { fetchWithRetry, isRetryableStatus } from './fetchWithRetry'
 
 import type { LatLng, LatLngLike, BoundsLike, PointLike, PaddingLike } from '../types/geometry'
-import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions, TrackRequest } from '../types/layers'
+import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions, TrackRequest, RequestOutcome, RequestReason, ReportViewport } from '../types/layers'
 import type { FeaturePickResult } from '../types/events'
 import { toCanonicalLayerType } from '../types/engine'
 
@@ -217,6 +217,38 @@ export function isImageTileResponse(response: TileResponseLike): boolean {
     return contentType.toLowerCase().startsWith('image/')
 }
 
+/** Tells {@link tracked} how the request it is running ended. */
+type ReportOutcome = (outcome: RequestOutcome, reason?: RequestReason) => void
+
+const isAbort = (err: unknown, signal?: AbortSignal): boolean =>
+    signal?.aborted === true ||
+    (err as { name?: string } | null)?.name === 'AbortError'
+
+/**
+ * A tile request's final response, reported as it resolves. A status the
+ * service uses for "no tile here" (404, 204) is an answer, not a failure;
+ * any other refusal is one. A response that is fine so far reports nothing:
+ * the caller decides whether what it carries counts as content. A request
+ * that never got a response is an error unless it was aborted.
+ */
+async function reportingRefusal(
+    request: Promise<Response>,
+    signal: AbortSignal | undefined,
+    report: ReportOutcome
+): Promise<Response> {
+    let response: Response
+    try {
+        response = await request
+    } catch (err) {
+        if (!isAbort(err, signal)) report('error', 'network')
+        throw err
+    }
+    if (response.status === 404 || response.status === 204)
+        report('empty', response.status)
+    else if (!response.ok) report('error', response.status)
+    return response
+}
+
 /**
  * Fetches one raster tile, resolving to null for anything that is not an
  * image so an absent tile is drawn as absent rather than handed to the
@@ -227,33 +259,123 @@ export function isImageTileResponse(response: TileResponseLike): boolean {
  * for its own tile pipeline, so alpha is composited identically either way.
  */
 async function fetchImageTile(
-    url?: string | null,
-    signal?: AbortSignal
+    url: string | null | undefined,
+    signal: AbortSignal | undefined,
+    report: ReportOutcome
 ): Promise<ImageBitmap | null> {
     if (!url) return null
-    const response = await fetchWithRetry(url, signal ? { signal } : undefined)
+    const response = await reportingRefusal(
+        fetchWithRetry(url, signal ? { signal } : undefined),
+        signal,
+        report
+    )
     if (isRetryableStatus(response.status)) {
         throw new Error(`Tile request turned away (${response.status})`)
     }
-    if (!isImageTileResponse(response)) return null
-    return await createImageBitmap(await response.blob(), {
-        premultiplyAlpha: 'none',
-    })
+    if (!isImageTileResponse(response)) {
+        // A page served with a 200 where a tile was asked for.
+        if (response.ok && response.status !== 204)
+            report('empty', 'non-image')
+        return null
+    }
+    try {
+        const image = await createImageBitmap(await response.blob(), {
+            premultiplyAlpha: 'none',
+        })
+        report('ok')
+        return image
+    } catch (err) {
+        // An image the browser cannot decode.
+        if (!isAbort(err, signal)) report('error')
+        throw err
+    }
 }
 
 /**
  * Runs one layer request inside the caller's `trackRequest` bracket: the
  * request counts as in flight from here until it settles, however it settles,
- * which spans any retry waits inside it.
+ * which spans any retry waits inside it. The request says how it ended
+ * through the function it is handed, and the bracket closes with that.
  */
 function tracked<T>(
     trackRequest: TrackRequest | undefined,
-    request: () => T | Promise<T>
+    request: (report: ReportOutcome) => T | Promise<T>
 ): T | Promise<T> {
-    if (!trackRequest) return request()
+    if (!trackRequest) return request(() => {})
     const done = trackRequest()
+    let ended: [RequestOutcome?, RequestReason?] = []
     // Async so a request that throws before returning still reaches `done`.
-    return (async () => request())().finally(done)
+    return (async () => request((...outcome) => (ended = outcome)))().finally(
+        () => done(...ended)
+    )
+}
+
+/**
+ * WMSLayer callbacks that report how the layer's image fared: null for an
+ * image that loaded, the error for one that failed. deck.gl announces a load
+ * only for the newest request but an error for any, so an error from a
+ * request older than one that has loaded is passed over.
+ */
+export function wmsLoadReporter(report: (error: unknown | null) => void): {
+    onImageLoad: (requestId: number) => void
+    onImageLoadError: (requestId: number, error: unknown) => void
+} {
+    let newestLoaded = -Infinity
+    return {
+        onImageLoad: (requestId) => {
+            newestLoaded = Math.max(newestLoaded, requestId)
+            report(null)
+        },
+        onImageLoadError: (requestId, error) => {
+            if (requestId > newestLoaded) report(error ?? new Error('failed'))
+        },
+    }
+}
+
+type TileIndex = { x: number; y: number; z: number }
+type ViewTile = { index: TileIndex }
+
+/**
+ * Follows how each of a tile layer's tiles came back, to report whether the
+ * tiles in view hold any data: a spell of loading asks only for the tiles
+ * newly needed. `note` records a tile's outcome; `props` is the layer prop
+ * that reports, calling the caller's own handler first.
+ */
+function viewportFollower(
+    reportViewport: ReportViewport,
+    native: Record<string, unknown> = {}
+): {
+    note: (index: TileIndex | undefined, outcome: RequestOutcome) => void
+    props: Record<string, unknown>
+} {
+    let outcomes = new Map<string, RequestOutcome>()
+    const key = ({ x, y, z }: TileIndex) => `${x}-${y}-${z}`
+    return {
+        note: (index, outcome) => {
+            if (index) outcomes.set(key(index), outcome)
+        },
+        props: {
+            onViewportLoad: (tiles: ViewTile[]) => {
+                ;(native.onViewportLoad as ((tiles: ViewTile[]) => void) | undefined)?.(tiles)
+                // Only the tiles in view are kept, so the record stays small.
+                const inView = new Map<string, RequestOutcome>()
+                for (const tile of tiles) {
+                    const outcome = outcomes.get(key(tile.index))
+                    if (outcome) inView.set(key(tile.index), outcome)
+                }
+                outcomes = inView
+                const seen = [...inView.values()]
+                if (seen.includes('ok')) reportViewport(true)
+                else if (
+                    tiles.length > 0 &&
+                    seen.length === tiles.length &&
+                    seen.every((outcome) => outcome === 'empty')
+                )
+                    reportViewport(false)
+                else reportViewport(null)
+            },
+        },
+    }
 }
 
 type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
@@ -266,16 +388,29 @@ type MvtLoadOptions = {
 
 /**
  * The MVTLayer `fetch` prop: tile requests reach deck.gl's default fetch with
- * a retrying fetch function that takes a caller's fetch options as its init.
- * The TileJSON and a caller's own fetch function pass through untouched.
+ * a retrying fetch function that takes a caller's fetch options as its init,
+ * and report how they ended. The TileJSON and a caller's own fetch function
+ * pass through untouched. A TileJSON that fails to load is reported; one that
+ * loads says nothing, leaving the verdict to the tiles.
  */
-const mvtFetch: DeckFetch = (url, context) => {
+const mvtFetch = (
+    url: string,
+    context: Record<string, unknown>,
+    report: ReportOutcome
+): unknown => {
     // Read on each call so a test spy on `defaultProps.fetch.value` is seen.
     const defaultFetch = (
         Layer.defaultProps as unknown as { fetch: { value: DeckFetch } }
     ).fetch.value
     const loadOptions = context.loadOptions as MvtLoadOptions | undefined
-    if (!loadOptions?.mvt) return defaultFetch(url, context)
+    if (!loadOptions?.mvt)
+        // Async so a default fetch that throws outright is reported too.
+        return (async () => defaultFetch(url, context))().catch((err) => {
+            // The default fetch gives no status, so no reason is known.
+            if (!isAbort(err, context.signal as AbortSignal | undefined))
+                report('error')
+            throw err
+        })
     // loaders.gl reads the top-level `fetch` ahead of `core.fetch`.
     const { fetch: topLevelFetch, ...otherLoadOptions } = loadOptions
     const configured = topLevelFetch ?? loadOptions.core?.fetch
@@ -289,11 +424,18 @@ const mvtFetch: DeckFetch = (url, context) => {
             ...otherLoadOptions,
             core: {
                 ...loadOptions.core,
-                fetch: (tileUrl: string) =>
-                    fetchWithRetry(tileUrl, {
-                        ...(configured as RequestInit | undefined),
-                        signal: signal as AbortSignal | undefined,
-                    }),
+                fetch: async (tileUrl: string) => {
+                    const response = await reportingRefusal(
+                        fetchWithRetry(tileUrl, {
+                            ...(configured as RequestInit | undefined),
+                            signal: signal as AbortSignal | undefined,
+                        }),
+                        signal as AbortSignal | undefined,
+                        report
+                    )
+                    if (response.ok && response.status !== 204) report('ok')
+                    return response
+                },
             },
         },
     })
@@ -610,6 +752,9 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 }) as unknown as Layer
             }
 
+            const view = o.reportViewport
+                ? viewportFollower(o.reportViewport, o.nativeOptions)
+                : null
             return new TileLayer({
                 id,
                 data: o.url,
@@ -619,9 +764,16 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 opacity: o.opacity ?? 1,
                 // A tile raised to an elevation has height of its own.
                 ...(Number.isFinite(tileElevation) ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
-                getTileData: (tile: { url?: string | null; signal?: AbortSignal }) =>
-                    tracked(o.trackRequest, () =>
-                        fetchImageTile(tile.url, tile.signal)
+                getTileData: (tile: {
+                    url?: string | null
+                    signal?: AbortSignal
+                    index?: TileIndex
+                }) =>
+                    tracked(o.trackRequest, (report) =>
+                        fetchImageTile(tile.url, tile.signal, (...ended) => {
+                            view?.note(tile.index, ended[0])
+                            report(...ended)
+                        })
                     ),
                 onTileError: (error: Error) => {
                     console.warn(
@@ -650,6 +802,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                     } as ConstructorParameters<typeof BitmapLayer>[0])
                 },
                 ...(o.nativeOptions ?? {}),
+                ...view?.props,
             }) as unknown as Layer
         }
 
@@ -722,6 +875,9 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
             } = resolveStyleAccessors(style, o.legend, o.legendConfigured)
             const workerUrl = mvtWorkerUrl()
             const nativeOptions = o.nativeOptions ?? {}
+            const view = o.reportViewport
+                ? viewportFollower(o.reportViewport, nativeOptions)
+                : null
             const nativeLoadOptions = nativeOptions.loadOptions as
                 | { mvt?: object }
                 | undefined
@@ -783,8 +939,19 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // reason, which deck.gl would otherwise keep as failed for as
                 // long as the tile stays cached.
                 fetch: (url: string, context: Record<string, unknown>) =>
-                    tracked(o.trackRequest, () => mvtFetch(url, context)),
+                    tracked(o.trackRequest, (report) =>
+                        mvtFetch(url, context, (...ended) => {
+                            // Absent for the TileJSON, which is no tile.
+                            view?.note(
+                                (context.loadOptions as { mvt?: { tileIndex?: TileIndex } })
+                                    ?.mvt?.tileIndex,
+                                ended[0]
+                            )
+                            report(...ended)
+                        })
+                    ),
                 ...nativeOptions,
+                ...view?.props,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker
                 // (replacing it would fall back to unpkg.com, which the CSP

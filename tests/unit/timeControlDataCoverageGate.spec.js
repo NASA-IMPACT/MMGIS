@@ -60,6 +60,8 @@ vi.mock('../../src/essence/Basics/Layers_/Layers_', async () => {
                 coverageHidden,
             },
             asLayerUUID: (name) => name,
+            restartLayerVerdict: vi.fn(),
+            setLayerLoadStatus: vi.fn(),
             getUrl: (type, url) => url,
             transformStacUrl: (url) => url,
             timeFilterVectorLayer: vi.fn(),

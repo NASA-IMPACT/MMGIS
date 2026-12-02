@@ -51,6 +51,7 @@ import {
 import { resolveInitialBasemap } from './basemapStyles'
 import {
     buildDeckLayer,
+    wmsLoadReporter,
     buildDeckCOGLayer,
     restyleDeckLayer,
 } from '../MapEngines/Adapters/DeckGLHelpers'
@@ -901,6 +902,12 @@ function queryRenderedFeaturesAt(engine, latlng, radius, layers) {
 function layerRequestTracker(layerObj, ctx) {
     if (ctx.default !== true) return undefined
     return () => L_.trackLayerRequest(layerObj.name)
+}
+
+// The same for whether the tiles the layer has in view hold any data.
+function layerViewportReporter(layerObj, ctx) {
+    if (ctx.default !== true) return undefined
+    return (hasData) => L_.setLayerViewData(layerObj.name, hasData)
 }
 
 /**
@@ -1760,32 +1767,24 @@ async function makeTileLayer(layerObj, mapContext = null) {
                 tileFormat === 'wms'
                     ? undefined
                     : layerRequestTracker(layerObj, ctx),
+            reportViewport:
+                tileFormat === 'wms'
+                    ? undefined
+                    : layerViewportReporter(layerObj, ctx),
             nativeOptions:
                 tileFormat === 'wms'
-                    ? {
-                          onImageLoad: () =>
-                              L_.setLayerLoadStatus(layerObj.name, 'ok'),
-                          onImageLoadError: (requestId, error) =>
-                              L_.setLayerLoadStatus(
-                                  layerObj.name,
-                                  'error',
-                                  `WMS request failed: ${
-                                      error?.message || error
-                                  }`
-                              ),
-                      }
-                    : {
-                          onTileLoad: () =>
-                              L_.setLayerLoadStatus(layerObj.name, 'ok'),
-                          onTileError: (error) =>
-                              L_.setLayerLoadStatus(
-                                  layerObj.name,
-                                  'error',
-                                  `Tile request failed: ${
-                                      error?.message || error
-                                  }`
-                              ),
-                      },
+                    ? wmsLoadReporter((error) =>
+                          error == null
+                              ? L_.setLayerLoadStatus(layerObj.name, 'ok')
+                              : L_.setLayerLoadStatus(
+                                    layerObj.name,
+                                    'error',
+                                    `WMS request failed: ${
+                                        error?.message || error
+                                    }`
+                                )
+                      )
+                    : undefined,
         })
 
         // A plain deck tile layer takes one static URL, so the per-tile params
@@ -1854,18 +1853,6 @@ async function makeTileLayer(layerObj, mapContext = null) {
     ctx.layerRegistry.layer[layerObj.name].off('loading')
     ctx.layerRegistry.layer[layerObj.name].on('loading', () => {
         L_.setGlobalLoading(layerObj.name)
-    })
-    ctx.layerRegistry.layer[layerObj.name].off('tileload')
-    ctx.layerRegistry.layer[layerObj.name].on('tileload', () => {
-        L_.setLayerLoadStatus(layerObj.name, 'ok')
-    })
-    ctx.layerRegistry.layer[layerObj.name].off('tileerror')
-    ctx.layerRegistry.layer[layerObj.name].on('tileerror', (e) => {
-        L_.setLayerLoadStatus(
-            layerObj.name,
-            'error',
-            `Tile request failed: ${e?.tile?.src || layerUrl}`
-        )
     })
     ctx.layerRegistry.layer[layerObj.name].off('load')
     ctx.layerRegistry.layer[layerObj.name].on('load', () => {
@@ -1958,6 +1945,7 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
             ),
             interactive: true,
             trackRequest: layerRequestTracker(layerObj, ctx),
+            reportViewport: layerViewportReporter(layerObj, ctx),
             nativeOptions: {
                 // Both props together: deck's MVTLayer highlights through the
                 // id key, so the flag alone highlights nothing.
@@ -2146,9 +2134,16 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
     L_.layers.layer[layerObj.name].vtId = layerObj.style.vtId
     L_.layers.layer[layerObj.name].vtKey = layerObj.style.vtKey
 
+    // The vector grid loads a tile it was refused as an empty one, so its
+    // tile events cannot say how a request ended.
     const trackRequest = layerRequestTracker(layerObj, ctx)
     if (trackRequest)
-        trackLeafletLoading(L_.layers.layer[layerObj.name], ctx.map, trackRequest)
+        trackLeafletLoading(
+            L_.layers.layer[layerObj.name],
+            ctx.map,
+            trackRequest,
+            false
+        )
 
     L_.setLayerOpacity(layerObj.name, L_.layers.opacity[layerObj.name])
 

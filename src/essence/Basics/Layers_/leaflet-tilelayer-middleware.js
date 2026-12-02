@@ -120,12 +120,25 @@ var colorFilterExtension = {
             this._container.style['mix-blend-mode'] = this.colorBlend()
         }
     },
+    // Leaflet's listeners stay on a tile's element for its life. A refreshed
+    // tile is announced by _refreshTileUrl, so what its element then loads,
+    // the placeholder after a failure included, is not announced again here.
+    _tileOnLoad: function (done, tile) {
+        if (!tile._refreshed)
+            L.TileLayer.prototype._tileOnLoad.call(this, done, tile)
+    },
+    _tileOnError: function (done, tile, e) {
+        if (!tile._refreshed)
+            L.TileLayer.prototype._tileOnError.call(this, done, tile, e)
+    },
     // Reduces tile flicker. This and refresh() from https://github.com/Leaflet/Leaflet/issues/6659#issuecomment-813328622
     _refreshTileUrl: function (tile, url) {
         //use a image in background, so that only replace the actual tile, once image is loaded in cache!
         let img = new Image()
         // Announced with Leaflet's own tile events, so a tile being swapped
-        // reads as loading to whatever follows the layer's tiles.
+        // reads as loading to whatever follows the layer's tiles. From here
+        // on these are the element's only announcements (see _tileOnLoad).
+        tile.el._refreshed = true
         const event = { tile: tile.el, coords: tile.coords }
         img.onload = (e) => {
             L.Util.requestAnimFrame(() => {

@@ -51,6 +51,9 @@ beforeEach(() => {
         emit: (event, payload) => emitted.push([event, payload]),
     }
     L_.fina(null, null, null, null, null, null)
+    // The counts are kept per layer for as long as the layer is.
+    L_.restartLayerVerdict(ALPHA)
+    L_.restartLayerVerdict(BRAVO)
 })
 
 afterEach(() => {
@@ -121,6 +124,210 @@ describe('L_.trackLayerRequest', () => {
     })
 })
 
+describe("a layer's load health from its requests", () => {
+    const reports = () =>
+        emitted
+            .filter(([event]) => event === 'layers:loadStatusChanged')
+            .map(([, { layerName, message, ...rest }]) => rest)
+    const statuses = () => reports().map(({ status }) => status)
+    const last = () => reports().at(-1)
+    // One spell of loading: every request started, then settled as given,
+    // each an outcome or an outcome with its reason.
+    const spell = (...outcomes) => {
+        outcomes
+            .map(() => track(ALPHA))
+            .forEach((done, i) => done(...[outcomes[i]].flat()))
+        vi.advanceTimersByTime(GRACE)
+    }
+
+    beforeEach(() => {
+        L_.layers.loadStatus = {}
+    })
+    afterEach(() => {
+        L_.layers.loadStatus = {}
+    })
+
+    test('is ok as soon as one request succeeds, and summed up when the spell ends', () => {
+        const first = track(ALPHA)
+        const second = track(ALPHA)
+        first('error', 500)
+        expect(reports()).toEqual([])
+
+        second('ok')
+        expect(reports()).toEqual([{ status: 'ok' }])
+        vi.advanceTimersByTime(GRACE)
+        expect(reports()).toEqual([
+            { status: 'ok' },
+            { status: 'ok', summary: { loaded: 1, empty: {}, failed: { 500: 1 } } },
+        ])
+    })
+
+    test('counts each outcome by its reason', () => {
+        spell(
+            'ok',
+            'ok',
+            ['empty', 404],
+            ['empty', 404],
+            ['empty', 204],
+            ['empty', 'non-image'],
+            ['error', 500],
+            ['error', 'network'],
+            'error',
+            undefined
+        )
+        expect(last()).toEqual({
+            status: 'ok',
+            summary: {
+                loaded: 2,
+                empty: { 404: 2, 204: 1, 'non-image': 1 },
+                failed: { 500: 1, network: 1, unknown: 1 },
+            },
+        })
+        expect(providers['layers:getLoadStatus']()[ALPHA].summary.loaded).toBe(2)
+    })
+
+    test('is an error once a spell ends with failures and nothing loaded', () => {
+        const first = track(ALPHA)
+        const second = track(ALPHA)
+        first('error', 503)
+        second('empty', 404)
+        expect(reports()).toEqual([])
+
+        vi.advanceTimersByTime(GRACE)
+        expect(L_.layers.loadStatus[ALPHA]).toEqual({
+            status: 'error',
+            message: 'Tile request turned away (503)',
+            summary: { loaded: 0, empty: { 404: 1 }, failed: { 503: 1 } },
+        })
+    })
+
+    test('names no status code where the request got no response', () => {
+        spell(['error', 'network'])
+        expect(L_.layers.loadStatus[ALPHA].message).toBe('Tile request failed')
+    })
+
+    // No issue, but nothing to show here.
+    test('is ok where the service held nothing for any tile of a spell', () => {
+        spell(['error', 500])
+        spell(['empty', 404], ['empty', 204])
+        expect(statuses()).toEqual(['error', 'ok'])
+        expect(last().summary).toEqual({
+            loaded: 0,
+            empty: { 404: 1, 204: 1 },
+            failed: { 500: 1 },
+        })
+    })
+
+    test('a spell with no outcomes leaves the health as it was', () => {
+        spell(['error', 500])
+        spell(undefined, undefined)
+        expect(statuses()).toEqual(['error'])
+    })
+
+    // A small pan whose edge tiles fail, over a map that is mostly drawn.
+    test('stays ok through later failures once a tile has loaded', () => {
+        spell('ok', 'ok')
+        spell(['error', 500], ['error', 500])
+        expect(statuses()).toEqual(['ok', 'ok', 'ok'])
+        expect(last().summary).toEqual({
+            loaded: 2,
+            empty: {},
+            failed: { 500: 2 },
+        })
+    })
+
+    test('counts across spells until the verdict starts over', () => {
+        spell(['error', 500])
+        spell(['error', 503], ['empty', 404])
+        expect(last()).toEqual({
+            status: 'error',
+            summary: { loaded: 0, empty: { 404: 1 }, failed: { 500: 1, 503: 1 } },
+        })
+    })
+
+    // A time step: what loaded at the time before says nothing about this one.
+    test('is an error where nothing loads after the verdict starts over', () => {
+        spell('ok', 'ok')
+        L_.restartLayerVerdict(ALPHA)
+        spell(['error', 500], ['error', 500])
+        expect(last()).toEqual({
+            status: 'error',
+            summary: { loaded: 0, empty: {}, failed: { 500: 2 } },
+        })
+
+        spell(['error', 500], 'ok')
+        expect(last().status).toBe('ok')
+        expect(last().summary).toEqual({ loaded: 1, empty: {}, failed: { 500: 3 } })
+    })
+
+    describe('with what the engine says of the tiles in view', () => {
+        afterEach(() => L_.setLayerViewData(ALPHA, null))
+
+        // The view settles before the spell is called over.
+        test('carries a view with no data on the health that follows', () => {
+            const done = track(ALPHA)
+            done('empty', 404)
+            L_.setLayerViewData(ALPHA, false)
+            expect(reports()).toEqual([])
+
+            vi.advanceTimersByTime(GRACE)
+            expect(last()).toEqual({
+                status: 'ok',
+                summary: { loaded: 0, empty: { 404: 1 }, failed: {} },
+                inView: 'empty',
+            })
+            expect(providers['layers:getLoadStatus']()[ALPHA].inView).toBe('empty')
+        })
+
+        test('announces the view changing under a health that stands', () => {
+            spell('ok')
+            L_.setLayerViewData(ALPHA, false)
+            L_.setLayerViewData(ALPHA, false)
+            L_.setLayerViewData(ALPHA, true)
+            L_.setLayerViewData(ALPHA, null)
+            expect(reports().slice(2).map(({ inView }) => inView)).toEqual([
+                'empty',
+                'data',
+                undefined,
+            ])
+            expect(statuses().slice(2)).toEqual(['ok', 'ok', 'ok'])
+        })
+
+        // Red follows what has loaded, whatever the view holds.
+        test('leaves a failure a failure', () => {
+            L_.setLayerViewData(ALPHA, false)
+            spell(['error', 500])
+            expect(last()).toMatchObject({ status: 'error', inView: 'empty' })
+        })
+    })
+
+    test('a health forgotten mid-spell is given again by the requests that follow', () => {
+        const first = track(ALPHA)
+        first('ok')
+        const second = track(ALPHA)
+        L_.setLayerLoadStatus(ALPHA, null)
+        second('ok')
+        expect(statuses()).toEqual(['ok', null, 'ok'])
+    })
+
+    // A time step inside the grace keeps the spell going, though what the
+    // layer asks for has changed.
+    test('a verdict started over mid-spell counts only what was asked for since', () => {
+        const loaded = track(ALPHA)
+        const overtaken = track(ALPHA)
+        loaded('ok')
+
+        L_.restartLayerVerdict(ALPHA)
+        overtaken('ok')
+        spell(['error', 500], ['error', 500])
+        expect(last()).toEqual({
+            status: 'error',
+            summary: { loaded: 0, empty: {}, failed: { 500: 2 } },
+        })
+    })
+
+})
+
 describe('a layer removed while loading', () => {
     beforeEach(() => {
         L_.layers.data = {
@@ -142,6 +349,17 @@ describe('a layer removed while loading', () => {
         outstanding.forEach((done) => done())
         vi.advanceTimersByTime(GRACE)
         expect(changes()).toEqual([LOADING, IDLE])
+    })
+
+    test('has its load health forgotten, and announced as such', async () => {
+        L_.setLayerLoadStatus(ALPHA, 'ok')
+
+        await L_.removeLayerFromLayersData(ALPHA)
+        expect(L_.layers.loadStatus[ALPHA]).toBeUndefined()
+        expect(emitted.at(-1)).toEqual([
+            'layers:loadStatusChanged',
+            { layerName: ALPHA, status: null, message: null },
+        ])
     })
 
     test('says idle once when removed just after its last request settled', async () => {
@@ -195,6 +413,25 @@ describe('reloading the mission configuration', () => {
         done()
         vi.advanceTimersByTime(GRACE)
         expect(changes()).toEqual([LOADING, IDLE])
+    })
+
+    // Adding a layer resets the config around the layers already there.
+    test('keeps the load health of the layers it holds', async () => {
+        L_.setLayerLoadStatus(ALPHA, 'error', 'down')
+        const done = track(BRAVO)
+
+        await L_.resetConfig({})
+        expect(providers['layers:getLoadStatus']()).toEqual({
+            [ALPHA]: { status: 'error', message: 'down' },
+        })
+
+        done('ok')
+        vi.advanceTimersByTime(GRACE)
+        expect(Object.keys(providers['layers:getLoadStatus']())).toEqual([
+            ALPHA,
+            BRAVO,
+        ])
+        L_.layers.loadStatus = {}
     })
 })
 
@@ -433,6 +670,83 @@ describe('trackLeafletLoading', () => {
         vi.advanceTimersByTime(50)
         vi.advanceTimersByTime(GRACE)
         expect(changes()).toEqual([LOADING, IDLE])
+    })
+
+    describe('reports how each tile fared', () => {
+        let ends
+        const tracked = (reportsOutcome) => {
+            ends = []
+            layer = L.tileLayer('https://example.com/{z}/{x}/{y}.png', {})
+            layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+            trackLeafletLoading(
+                layer,
+                map,
+                () =>
+                    (...outcome) =>
+                        ends.push(outcome),
+                reportsOutcome
+            )
+            layer.addTo(map)
+        }
+        const end = (events) =>
+            tiles.splice(0).forEach((tile, i) =>
+                tile.dispatchEvent(new Event(events[i] ?? events[events.length - 1]))
+            )
+
+        test('a request for each tile, ended as the tile ends', () => {
+            tracked()
+            const count = tiles.length
+            expect(ends).toEqual([])
+            end(['error', 'load'])
+            expect(ends).toEqual([['error'], ...Array(count - 1).fill(['ok'])])
+        })
+
+        test('no outcome for a layer whose tile events cannot say', () => {
+            tracked(false)
+            const count = tiles.length
+            end(['error', 'load'])
+            expect(ends).toEqual(Array(count).fill([]))
+        })
+
+        test('no outcome for a tile unloaded before it settles', () => {
+            tracked()
+            const count = tiles.length
+            map.removeLayer(layer)
+            expect(ends).toEqual(Array(count).fill([]))
+        })
+
+        // A time step restarts the verdict while images asked for at the
+        // time before are still on their way.
+        test('a tile asked for before the verdict started over counts for nothing', () => {
+            L_.layers.loadStatus = {}
+            layer = L.tileLayer('https://example.com/{z}/{x}/{y}.png', {})
+            layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+            trackLeafletLoading(layer, map, () => track(ALPHA))
+            layer.addTo(map)
+
+            L_.restartLayerVerdict(ALPHA)
+            end(['load'])
+            vi.advanceTimersByTime(GRACE)
+            expect(L_.layers.loadStatus[ALPHA]).toBeUndefined()
+        })
+
+        // Through the core: a layer whose every tile fails goes red.
+        test('a layer whose tiles all fail is an error at idle', () => {
+            L_.layers.loadStatus = {}
+            layer = L.tileLayer('https://example.com/{z}/{x}/{y}.png', {})
+            layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+            trackLeafletLoading(layer, map, () => track(ALPHA))
+            layer.addTo(map)
+            const count = tiles.length
+            end(['error'])
+            vi.advanceTimersByTime(GRACE)
+            expect(L_.layers.loadStatus[ALPHA]).toEqual({
+                status: 'error',
+                message: 'Tile request failed',
+                summary: { loaded: 0, empty: {}, failed: { unknown: count } },
+            })
+            L_.layers.loadStatus = {}
+        })
     })
 
     test('stops listening to the map once the layer is off it', () => {

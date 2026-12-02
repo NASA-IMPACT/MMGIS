@@ -509,6 +509,9 @@ var TimeControl = {
             if (!L_.assessLayerDataCoverage(layer, evenIfControlled)) {
                 if (!wasHidden && Map_.engine)
                     Map_.engine.setLayerVisibility(layer.name, false)
+                // How the layer loaded at another time says nothing of this one.
+                L_.restartLayerVerdict(layer.name)
+                L_.setLayerLoadStatus(layer.name, null)
                 return true
             }
             // Restored after the refresh below, never before: a layer added
@@ -585,6 +588,7 @@ var TimeControl = {
                     // The engine decides whether this means mutating,
                     // cloning or rebuilding; the layer's registered refresher
                     // supplies the how for kinds that need one.
+                    L_.restartLayerVerdict(layer.name)
                     const refreshed = Map_.engine?.refreshLayer(layer.name, {
                         url: resolvedUrl,
                         tileOptions,
