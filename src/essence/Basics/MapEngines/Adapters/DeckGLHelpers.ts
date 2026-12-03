@@ -508,6 +508,11 @@ export function restyleDeckLayer(
     } as Record<string, unknown>) as Layer
 }
 
+// Tile requests wait until no new tile has been asked for in this long, so the
+// tiles of a view the user is still zooming, panning or scrubbing past are
+// never requested.
+const TILE_REQUEST_DEBOUNCE_MS = 300
+
 /**
  * Construct a deck.gl layer from a {@link LayerOptions} spec.
  * Supports `'tile'` (TileLayer + BitmapLayer, or WMSLayer when tileformat is
@@ -550,6 +555,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
             return new TileLayer({
                 id,
                 data: o.url,
+                debounceTime: TILE_REQUEST_DEBOUNCE_MS,
                 tileSize: o.tileSize ?? 256,
                 minZoom: o.minZoom,
                 maxZoom: o.maxNativeZoom ?? o.maxZoom,
@@ -664,6 +670,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
             return new MVTLayer({
                 id,
                 data: o.url,
+                debounceTime: TILE_REQUEST_DEBOUNCE_MS,
                 minZoom: o.minZoom,
                 maxZoom: o.maxNativeZoom ?? o.maxZoom,
                 opacity: o.opacity ?? 1,
