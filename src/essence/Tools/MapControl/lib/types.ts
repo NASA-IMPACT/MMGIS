@@ -2,7 +2,8 @@
 
 export type LatLng = { lat: number; lng: number }
 
-export type BasemapStyle = { name: string }
+/** `thumbnail` is a URL the browser can load as given. */
+export type BasemapStyle = { name: string; thumbnail?: string }
 
 export type GeocodeResult = {
     id: string

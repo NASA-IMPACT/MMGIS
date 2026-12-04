@@ -862,12 +862,14 @@ var mmgisAPI = {
     setBasemap: (styleName) => mmgisAPI.request('map:setBasemap', styleName),
 
     /** getBasemap - returns the currently active basemap style.
-     * @returns {Promise<{name: string, style: string} | null>}
+     * @returns {Promise<{name: string, style: string, thumbnail?: string} | null>}
      */
     getBasemap: () => mmgisAPI.request('map:getBasemap'),
 
-    /** getBasemapStyles - returns all available basemap style options.
-     * @returns {Promise<Array<{name: string, style: string}>>}
+    /** getBasemapStyles - returns all available basemap style options. A
+     * `thumbnail` is the stored value: a URL, or an upload path relative to
+     * the mission (resolve it with app:getMissionPath).
+     * @returns {Promise<Array<{name: string, style: string, thumbnail?: string}>>}
      */
     getBasemapStyles: () => mmgisAPI.request('map:getBasemapStyles'),
 
