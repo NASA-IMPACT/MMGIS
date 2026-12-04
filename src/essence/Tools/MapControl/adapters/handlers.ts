@@ -17,8 +17,8 @@ export const selectBasemap = (style: BasemapStyle): void => {
     void mmgisRequest('map:setBasemap', style.name)
 }
 
-export const setBasemapGroupVisible = async (id: string, visible: boolean): Promise<void> => {
-    await mmgisRequest('map:setBasemapGroupVisible', { id, visible })
+export const setBasemapGroupVisible = (id: string, visible: boolean): void => {
+    void mmgisRequest('map:setBasemapGroupVisible', { id, visible })
 }
 
 /** Calls back with the new groups whenever the map's group states change,

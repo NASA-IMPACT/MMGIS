@@ -185,11 +185,11 @@ export function MMGISMapControlAdapter() {
         selectBasemap(style)
     }, [])
 
-    // Take the groups from the map's change event rather than patch them
-    // here, so changes made by anyone else show too.
+    // Groups come only from the map's change event, so changes made by any
+    // caller show too.
     useEffect(() => onBasemapGroupsChanged(setBasemapGroups), [])
     const onToggleBasemapGroup = useCallback((id: string, visible: boolean) => {
-        void setBasemapGroupVisible(id, visible)
+        setBasemapGroupVisible(id, visible)
     }, [])
 
     return (
