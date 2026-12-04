@@ -10,6 +10,7 @@ import type {
 } from '../../types'
 import { useDebouncedSearch } from '../../hooks/useDebouncedSearch'
 import { useMeasure } from '../../hooks/useMeasure'
+import { useBasemapGroupSelection } from '../../hooks/useBasemapGroupSelection'
 import { FloatingPopover } from '../../FloatingPopover'
 import { BasemapPanel } from '../BasemapPanel/BasemapPanel'
 import { SearchPanel } from '../SearchPanel/SearchPanel'
@@ -20,8 +21,12 @@ export type MapControlBarProps = {
     basemapStyles?: BasemapStyle[]
     activeBasemap?: BasemapStyle | null
     onSelectBasemap?: (style: BasemapStyle) => void
-    /** Named basemap layer groups, one checkbox each; empty hides them. */
+    /** Named basemap layer groups, a switch each in the basemap popover, with
+     *  a group's children as checkboxes behind its chevron; empty hides them. */
     basemapGroups?: BasemapGroup[]
+    /** Asks the map to show or hide a group or one child. A parent's switch
+     *  shows only the children checked under it, one call per child, and
+     *  hides the group in a single call. */
     onToggleBasemapGroup?: (id: string, visible: boolean) => void
 
     // Zoom
@@ -142,6 +147,9 @@ export function MapControlBar({
     }, [measure.stop])
 
     const closeBasemap = useCallback(() => setBasemapOpen(false), [])
+    // Held here rather than in the panel, which unmounts with its popover, so
+    // the children picked under a switched-off group are still there on reopen.
+    const groupSelection = useBasemapGroupSelection(basemapGroups, onToggleBasemapGroup)
     const closeSearch = useCallback(() => setSearchOpen(false), [])
 
     // Clear the query when the search panel closes
@@ -276,7 +284,9 @@ export function MapControlBar({
                             setBasemapOpen(false)
                         }}
                         groups={basemapGroups}
-                        onToggleGroup={onToggleBasemapGroup}
+                        groupSelection={groupSelection.selection}
+                        onToggleGroup={onToggleBasemapGroup && groupSelection.toggleGroup}
+                        onToggleGroupChild={groupSelection.toggleChild}
                     />
                 </FloatingPopover>
             )}

@@ -368,7 +368,7 @@ describe('MMGISMapControlAdapter action button icon', () => {
 })
 
 const GROUPS = [
-    { id: 'Borders', name: 'Borders', state: 'mixed' as const },
+    { id: 'Borders', name: 'Borders', state: 'off' as const },
     { id: 'Labels', name: 'Labels', state: 'on' as const },
 ]
 
@@ -397,10 +397,11 @@ const openBasemapPopover = async (container: HTMLElement) => {
     )!
     await click(btn)
 }
-const groupCheckbox = (name: string) =>
-    Array.from(document.body.querySelectorAll('.blocks-basemap-panel__group-label'))
-        .find((l) => l.textContent === name)
-        ?.querySelector('input') ?? null
+const groupSwitch = (name: string) =>
+    Array.from(document.body.querySelectorAll('.blocks-basemap-panel__group-row'))
+        .find((row) => row.querySelector('.blocks-basemap-panel__group-name')?.textContent === name)!
+        .querySelector('[role="switch"]')!
+const isOn = (name: string) => groupSwitch(name).getAttribute('aria-checked') === 'true'
 const requestsNamed = (name: string) =>
     request.mock.calls.filter(([n]) => n === name).map(([, payload]) => payload)
 
@@ -410,8 +411,8 @@ describe('MMGISMapControlAdapter basemap groups', () => {
         const { container, unmount } = await mount(<MMGISMapControlAdapter />)
         await openBasemapPopover(container)
 
-        expect(groupCheckbox('Borders')!.indeterminate).toBe(true)
-        expect(groupCheckbox('Labels')!.checked).toBe(true)
+        expect(isOn('Borders')).toBe(false)
+        expect(isOn('Labels')).toBe(true)
 
         await unmount()
     })
@@ -420,7 +421,7 @@ describe('MMGISMapControlAdapter basemap groups', () => {
         withBasemap(GROUPS)
         const { container, unmount } = await mount(<MMGISMapControlAdapter />)
         await openBasemapPopover(container)
-        await click(groupCheckbox('Labels')!)
+        await click(groupSwitch('Labels'))
 
         expect(requestsNamed('map:setBasemapGroupVisible')).toEqual([{ id: 'Labels', visible: false }])
 
@@ -436,14 +437,13 @@ describe('MMGISMapControlAdapter basemap groups', () => {
         await emit('map:basemapGroupsChanged', {
             groups: [{ ...GROUPS[0], state: 'on' }, GROUPS[1]],
         })
-        expect(groupCheckbox('Borders')!.indeterminate).toBe(false)
-        expect(groupCheckbox('Borders')!.checked).toBe(true)
+        expect(isOn('Borders')).toBe(true)
 
         await unmount()
         expect(listeners.get('map:basemapGroupsChanged')!.size).toBe(0)
     })
 
-    test('renders no group checkboxes when the map reports none', async () => {
+    test('renders no group switches when the map reports none', async () => {
         withBasemap([])
         const { container, unmount } = await mount(<MMGISMapControlAdapter />)
         await openBasemapPopover(container)
