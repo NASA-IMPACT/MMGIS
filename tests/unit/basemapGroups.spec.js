@@ -2,6 +2,7 @@ import { describe, test, expect, vi, afterEach } from 'vitest'
 import {
     basemapGroupLayerIds,
     basemapGroupStates,
+    basemapLayersToHide,
     findBasemapGroup,
     parseBasemapGroups,
 } from '../../src/essence/Basics/Map_/basemapGroups.js'
@@ -292,5 +293,52 @@ describe('basemapGroupLayerIds', () => {
 
     test('no groups give no ids', () => {
         expect(basemapGroupLayerIds([])).toEqual([])
+    })
+})
+
+describe('basemapLayersToHide', () => {
+    const STYLE = [
+        { id: 'water', type: 'fill' },
+        { id: 'road-primary', type: 'line' },
+        { id: 'admin-0-boundary-solid', type: 'line' },
+        { id: 'admin-1-boundary', type: 'line' },
+        { id: 'admin-1-label', type: 'symbol' },
+        { id: 'poi-label', type: 'symbol' },
+    ]
+    const groups = parseBasemapGroups([
+        { name: 'States', layers: ['admin-1-boundary'] },
+        { name: 'Labels', layers: ['admin-1-label'] },
+    ])
+
+    test('an unlisted label is returned', () => {
+        expect(basemapLayersToHide(STYLE, groups)).toContain('poi-label')
+    })
+
+    test('an unlisted boundary is returned, whatever the case of its id', () => {
+        expect(basemapLayersToHide(STYLE, groups)).toContain('admin-0-boundary-solid')
+        expect(
+            basemapLayersToHide([{ id: 'State_BOUNDARY', type: 'line' }], groups),
+        ).toEqual(['State_BOUNDARY'])
+    })
+
+    test('listed layers are not returned', () => {
+        const hidden = basemapLayersToHide(STYLE, groups)
+        expect(hidden).not.toContain('admin-1-boundary')
+        expect(hidden).not.toContain('admin-1-label')
+    })
+
+    test('water and road layers are not returned', () => {
+        const hidden = basemapLayersToHide(STYLE, groups)
+        expect(hidden).not.toContain('water')
+        expect(hidden).not.toContain('road-primary')
+    })
+
+    test('no groups hide nothing', () => {
+        expect(basemapLayersToHide(STYLE, [])).toEqual([])
+    })
+
+    test('no style layers give nothing', () => {
+        expect(basemapLayersToHide(null, groups)).toEqual([])
+        expect(basemapLayersToHide(undefined, groups)).toEqual([])
     })
 })

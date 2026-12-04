@@ -145,6 +145,21 @@ export function basemapGroupLayerIds(groups) {
     return [...new Set(groups.flatMap((group) => group.layers))]
 }
 
+/**
+ * The labels and boundaries no group lists. By convention a label is a
+ * `symbol` layer and a boundary's id contains "boundary".
+ */
+export function basemapLayersToHide(styleLayers, groups) {
+    if (!styleLayers || groups.length === 0) return []
+    const listed = new Set(basemapGroupLayerIds(groups))
+    return styleLayers
+        .filter(
+            ({ id, type }) =>
+                (type === 'symbol' || /boundary/i.test(id)) && !listed.has(id),
+        )
+        .map(({ id }) => id)
+}
+
 function stateOf(layers, isVisible, hasLayer) {
     const visible = layers.filter(hasLayer).map(isVisible)
     if (visible.length === 0) return null
