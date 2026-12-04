@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
 import {
+    basemapGroupLayerIds,
     basemapGroupStates,
     findBasemapGroup,
     parseBasemapGroups,
@@ -254,5 +255,42 @@ describe('basemap groups with children', () => {
         expect(borders.children.map((c) => c.id)).toEqual(['Borders/Countries'])
         // States is gone, so only Countries counts: on.
         expect(borders.state).toBe('on')
+    })
+})
+
+describe('basemapGroupLayerIds', () => {
+    test('a parent and its children give every id once, in order', () => {
+        const groups = parseBasemapGroups([
+            {
+                name: 'Borders',
+                children: [
+                    { name: 'Countries', layers: ['admin-0-solid', 'admin-0-dotted'] },
+                    { name: 'States', layers: ['admin-1-boundary'] },
+                ],
+            },
+            { name: 'Water', layers: ['water'] },
+        ])
+        expect(basemapGroupLayerIds(groups)).toEqual([
+            'admin-0-solid',
+            'admin-0-dotted',
+            'admin-1-boundary',
+            'water',
+        ])
+    })
+
+    test('an id shared by two groups appears once', () => {
+        const groups = parseBasemapGroups([
+            { name: 'Borders', layers: ['admin-0-boundary', 'admin-1-boundary'] },
+            { name: 'Outlines', layers: ['admin-1-boundary', 'water'] },
+        ])
+        expect(basemapGroupLayerIds(groups)).toEqual([
+            'admin-0-boundary',
+            'admin-1-boundary',
+            'water',
+        ])
+    })
+
+    test('no groups give no ids', () => {
+        expect(basemapGroupLayerIds([])).toEqual([])
     })
 })

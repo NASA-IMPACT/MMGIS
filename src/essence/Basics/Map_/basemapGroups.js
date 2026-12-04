@@ -9,7 +9,7 @@
 //         { "name": "Countries", "layers": ["admin-0-boundary"] },
 //         { "name": "States", "layers": ["admin-1-boundary"] }
 //     ] },
-//     { "name": "Water", "layers": ["water"] }
+//     { "name": "Cities", "layers": ["settlement-major-label"] }
 //   ]
 
 const isLayerList = (layers) =>
@@ -135,6 +135,14 @@ export function findBasemapGroup(groups, id) {
         if (child) return child
     }
     return null
+}
+
+/**
+ * Every layer id the groups toggle, each once, in first-seen order. A
+ * parent's `layers` already holds its children's, so the top level is enough.
+ */
+export function basemapGroupLayerIds(groups) {
+    return [...new Set(groups.flatMap((group) => group.layers))]
 }
 
 function stateOf(layers, isVisible, hasLayer) {
