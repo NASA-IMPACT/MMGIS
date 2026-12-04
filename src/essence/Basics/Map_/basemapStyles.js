@@ -27,8 +27,11 @@ export function resolveBasemapStyles(basemapConfig, engineType) {
         ? MAPLIBRE_DEFAULTS_LEAFLET
         : MAPLIBRE_DEFAULTS_DECKGL
 
-    return basemapConfig.styles && basemapConfig.styles.length > 0
-        ? [...basemapConfig.styles]
+    // Configure's list can hold rows still being filled in; one without a
+    // name or style can be neither listed nor switched to.
+    const configured = (basemapConfig.styles || []).filter((s) => s?.name && s?.style)
+    return configured.length > 0
+        ? configured
         : basemapConfig.provider === 'mapbox'
           ? [...MAPBOX_DEFAULTS]
           : [...maplibreDefaults]
@@ -65,6 +68,11 @@ export function resolveInitialBasemap(basemapConfig, engineType, requestedName) 
     return {
         styles,
         activeIndex,
-        basemap: { ...basemapConfig, style: styles[activeIndex].style },
+        basemap: {
+            ...basemapConfig,
+            style: styles[activeIndex].style,
+            // A style's own token wins over the mission-wide one.
+            accessToken: styles[activeIndex].accessToken || basemapConfig.accessToken,
+        },
     }
 }

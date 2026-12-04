@@ -453,6 +453,45 @@
           "description": "Mapbox GL access token. Required only when provider is set to 'mapbox'.",
           "type": "text",
           "width": 3
+        },
+        {
+          "field": "msv.basemap.styles",
+          "name": "Basemaps",
+          "description": "The basemaps users can switch between, in switcher order. All use the Provider above. The map opens on the Style URL above; list it here too to give it a name and thumbnail, otherwise it is added as 'Default'. Leave the list empty to offer the built-in basemaps.",
+          "type": "objectarray",
+          "width": 12,
+          "object": [
+            {
+              "field": "name",
+              "name": "Name",
+              "description": "Shown in the basemap switcher. Must be unique.",
+              "type": "text",
+              "width": 3
+            },
+            {
+              "field": "style",
+              "name": "Style URL",
+              "description": "MapLibre or Mapbox style URL for this basemap.",
+              "type": "text",
+              "width": 6
+            },
+            {
+              "field": "accessToken",
+              "name": "Access Token",
+              "description": "Mapbox GL access token for this basemap. Leave empty to use the Access Token above.",
+              "type": "text",
+              "width": 3
+            },
+            {
+              "field": "thumbnail",
+              "name": "Thumbnail",
+              "description": "Preview image shown beside the name in the switcher. Upload an image (png, jpg, webp, gif or svg, up to 5 MB) or paste an image URL; a wide image around 88×56 works best. Leave empty to show no thumbnail.",
+              "type": "upload",
+              "subdir": "Basemaps",
+              "allowUrl": true,
+              "width": 12
+            }
+          ]
         }
       ]
     },

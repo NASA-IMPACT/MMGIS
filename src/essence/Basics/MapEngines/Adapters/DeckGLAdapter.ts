@@ -215,6 +215,7 @@ interface BasemapPopup {
 type MapboxGLModule = {
     Map?: new (options: Record<string, unknown>) => BasemapInstance
     Popup?: new (options: Record<string, unknown>) => BasemapPopup
+    accessToken?: string | null
 }
 
 /**
@@ -487,6 +488,14 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
     private _basemapStyle: string | null = null
 
     /**
+     * The `mapbox-gl` module, kept for its module-wide `accessToken`. Maps
+     * built without a token of their own read that one on every request, so
+     * setting it before a style swap lets each basemap carry its own token,
+     * and side-by-side panes follow it. Null when the basemap is not Mapbox.
+     */
+    private _mapboxGL: MapboxGLModule | null = null
+
+    /**
      * The basemap's `Popup` class, kept for the same reason as
      * {@link _basemapCtor}: it has to come from the module the basemap's `Map`
      * came from. Null in standalone mode, and on a basemap module that exports
@@ -706,8 +715,9 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
      * consumers the session is over, and it lets {@link _syncLayers} drop the
      * terra-draw anchor while the layers it points at are still in the style.
      */
-    setBasemapStyle(styleUrl: string): boolean {
+    setBasemapStyle(styleUrl: string, accessToken?: string): boolean {
         if (!this._basemap) return false
+        if (this._mapboxGL && accessToken) this._mapboxGL.accessToken = accessToken
         // maplibre diffs the new style against the current one and fires
         // nothing when nothing changed, so the swap would never end.
         if (styleUrl === this._basemapStyle) return true
@@ -2222,10 +2232,6 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             projection: 'mercator',
             ...ANTIALIAS_OPTIONS,
         }
-        if (this._basemapOptions?.provider === 'mapbox' && this._basemapOptions.accessToken) {
-            options['accessToken'] = this._basemapOptions.accessToken
-        }
-
         const map = new this._basemapCtor!(options)
         const overlay = new MapboxOverlay({ interleaved: true, layers: [] })
         map.addControl(overlay as unknown as object)
@@ -2391,6 +2397,8 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             if (!MapClass) throw new Error('Map not found in mapbox-gl module')
             MapboxGLMap = MapClass
             MapboxGLPopup = mapboxGL.Popup
+            if (basemap.accessToken) mapboxGL.accessToken = basemap.accessToken
+            this._mapboxGL = mapboxGL
         } catch {
             throw new Error(
                 'DeckGLAdapter: mapbox-gl is not installed. ' +
@@ -2425,10 +2433,6 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             // No preserveDrawingBuffer needed: captureScreenshot() reads the
             // canvas inside a once('render') handler, in the same frame the
             // map draws — before the drawing buffer is presented and cleared.
-        }
-
-        if (basemap.provider === 'mapbox' && basemap.accessToken) {
-            mapOptions['accessToken'] = basemap.accessToken
         }
 
         this._basemap = new MapClass(mapOptions)

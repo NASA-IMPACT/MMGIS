@@ -42,6 +42,18 @@ describe('resolveBasemapStyles', () => {
         expect(styles).toEqual(configured)
         expect(styles).not.toBe(configured)
     })
+
+    test('skips configured rows missing a name or style', () => {
+        const styles = resolveBasemapStyles(
+            {
+                provider: 'maplibre',
+                styles: [{}, { name: 'Half' }, { style: 'https://y/style.json' }, { name: 'Mine', style: 'https://x/style.json' }],
+            },
+            MAP_ENGINE.DECKGL
+        )
+
+        expect(names(styles)).toEqual(['Mine'])
+    })
 })
 
 describe('resolveInitialBasemap', () => {
@@ -118,6 +130,22 @@ describe('resolveInitialBasemap', () => {
         })
         expect(basemap.style).toBe(styles[activeIndex].style)
         expect(config.style).toBe('mapbox://styles/mapbox/streets-v12')
+    })
+
+    test("boots on the style's own token over the mission's", () => {
+        const config = {
+            ...mapbox('mapbox://styles/mapbox/streets-v12'),
+            accessToken: 'pk.mission',
+            styles: [
+                { name: 'Streets', style: 'mapbox://styles/mapbox/streets-v12', accessToken: 'pk.own' },
+                { name: 'Dark', style: 'mapbox://styles/mapbox/dark-v11' },
+            ],
+        }
+
+        expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL).basemap.accessToken).toBe('pk.own')
+        expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, 'Dark').basemap.accessToken).toBe(
+            'pk.mission'
+        )
     })
 
     test('hands the engine nothing switchable without a provider', () => {

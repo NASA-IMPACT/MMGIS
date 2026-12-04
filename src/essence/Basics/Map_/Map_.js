@@ -339,7 +339,10 @@ let Map_ = {
                         console.warn('[map:setBasemap] The active engine does not support basemap switching')
                         return false
                     }
-                    if (Map_.engine.setBasemapStyle(selectedStyle.style) === false) {
+                    // A style's own token wins over the mission-wide one.
+                    const accessToken =
+                        selectedStyle.accessToken || L_.configData.msv.basemap?.accessToken
+                    if (Map_.engine.setBasemapStyle(selectedStyle.style, accessToken) === false) {
                         console.warn(`[map:setBasemap] Engine could not apply style: "${styleName}"`)
                         return false
                     }

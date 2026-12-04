@@ -110,7 +110,11 @@ vi.mock('maplibre-gl', async (importOriginal) => {
 // A mapbox-gl exporting no Popup, which the adapter must still build a map on.
 vi.mock('mapbox-gl', () => {
     class MapboxMapWithoutPopup {
+        constructor(options) {
+            this.options = options
+        }
         addControl() {}
+        setStyle() {}
         on(type, handler) {
             ;(this._on ||= []).push([type, handler])
         }
@@ -2113,6 +2117,22 @@ test.describe('DeckGLAdapter', () => {
             expect(adapter.getBasemap()).not.toBeNull()
             expect(() => adapter.showPopup({ lat: 40, lng: -120 }, makeCard()))
                 .toThrow(/requires a basemap with a Popup class/)
+        })
+
+        test('a mapbox basemap reads its token from the module, which each switch sets', async () => {
+            const mapboxgl = (await import('mapbox-gl')).default
+            const { adapter, ready } = initAdapter({
+                provider: 'mapbox',
+                style: 'mapbox://styles/u/a',
+                accessToken: 'pk.boot',
+            })
+            await ready
+
+            expect(adapter.getBasemap().options.accessToken).toBeUndefined()
+            expect(mapboxgl.accessToken).toBe('pk.boot')
+
+            adapter.setBasemapStyle('mapbox://styles/u/b', 'pk.other')
+            expect(mapboxgl.accessToken).toBe('pk.other')
         })
     })
 
