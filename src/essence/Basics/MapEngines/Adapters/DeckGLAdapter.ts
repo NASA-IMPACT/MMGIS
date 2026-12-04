@@ -737,6 +737,30 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         return true
     }
 
+    /** The style's layers, TerraDraw's excluded; null until the style has loaded. */
+    getBasemapStyleLayers(): { id: string; type: string }[] | null {
+        if (this._styleSwapping) return null
+        try {
+            const layers = this._basemap?.getStyle?.()?.layers
+            if (!layers) return null
+            return layers
+                .filter((layer) => !isTerraDrawLayer(layer.id))
+                .map(({ id, type }) => ({ id, type }))
+        } catch {
+            return null
+        }
+    }
+
+    /**
+     * Keep these layers hidden, whatever the checkboxes say. No
+     * `basemaplayers` event: the caller runs this from that listener.
+     */
+    setBasemapForceHidden(ids: string[]): void {
+        this._forceHiddenLayers = new Set(ids)
+        this._applyLayerVisibility(this._basemap)
+        this._sbsPanes?.forEach((pane) => this._applyLayerVisibility(pane.map))
+    }
+
     /**
      * Show or hide the named style layers. The adapter knows layer ids only;
      * which ids form a group is the caller's business. Ids the style lacks
@@ -785,6 +809,36 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         if (map === this._basemap ? this._styleSwapping : this._panesLoading.has(map)) return
         let hidden = this._hiddenLayers.get(map)
         if (!hidden) this._hiddenLayers.set(map, (hidden = new Set()))
+
+        const hideLayer = (id: string) => {
+            // Hidden already, by the style or by an earlier call.
+            if (hidden.has(id) || map.getLayoutProperty?.(id, 'visibility') === 'none') return
+            map.setLayoutProperty!(id, 'visibility', 'none')
+            hidden.add(id)
+        }
+        const showLayer = (id: string) => {
+            if (!hidden.delete(id)) return
+            map.setLayoutProperty!(id, 'visibility', 'visible')
+        }
+
+        const forceHidden = new Set<string>()
+        for (const id of this._forceHiddenLayers) {
+            if (!map.getLayer?.(id)) continue
+            forceHidden.add(id)
+            hideLayer(id)
+        }
+
+        // Show again what is no longer force-hidden.
+        for (const id of [...hidden]) {
+            if (
+                !forceHidden.has(id) &&
+                this._layerVisibility.get(id) !== false &&
+                map.getLayer?.(id)
+            ) {
+                showLayer(id)
+            }
+        }
+
         for (const [id, visible] of this._layerVisibility) {
             if (!map.getLayer(id)) {
                 if (!this._missingLayersWarned.has(id)) {
@@ -796,13 +850,10 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
                 continue
             }
             if (visible) {
-                if (!hidden.delete(id)) continue
-                map.setLayoutProperty(id, 'visibility', 'visible')
+                if (forceHidden.has(id)) continue
+                showLayer(id)
             } else {
-                // Hidden already, by the style or by an earlier call.
-                if (hidden.has(id) || map.getLayoutProperty?.(id, 'visibility') === 'none') continue
-                map.setLayoutProperty(id, 'visibility', 'none')
-                hidden.add(id)
+                hideLayer(id)
             }
         }
     }
@@ -2599,6 +2650,8 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
     private _styleSwapping = false
     /** Style layer id to on/off, set by {@link setBasemapLayersVisible}. */
     private _layerVisibility = new Map<string, boolean>()
+    /** Set by {@link setBasemapForceHidden}. */
+    private _forceHiddenLayers = new Set<string>()
     /** Ids already reported missing from the current style; cleared on a swap. */
     private _missingLayersWarned = new Set<string>()
     /** Per map, the layers {@link setBasemapLayersVisible} hid; a new style starts empty. */

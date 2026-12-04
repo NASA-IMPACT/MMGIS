@@ -2028,6 +2028,179 @@ test.describe('DeckGLAdapter', () => {
                 expect(visibility(map)).toEqual([['admin-0-label', 'none']])
                 console.warn.mockRestore()
             })
+
+            test.describe('force-hidden basemap layers', () => {
+                const RICH_STYLE = {
+                    layers: [
+                        { id: 'water', type: 'fill' },
+                        { id: 'road-primary', type: 'line' },
+                        { id: 'admin-1-boundary', type: 'line' },
+                        { id: 'city-label', type: 'symbol' },
+                        { id: 'unlisted-label', type: 'symbol' },
+                        { id: 'td-point-marker', type: 'symbol' },
+                    ],
+                }
+                const withStyle = (map, style = RICH_STYLE) => {
+                    map.getLayer = (id) => style.layers.find((l) => l.id === id)
+                    map.getStyle = () => style
+                }
+
+                test('hides the ids on the main map, skipping ids the style lacks', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    const map = adapter._basemap
+                    withStyle(map)
+
+                    adapter.setBasemapForceHidden(['admin-1-boundary', 'unlisted-label', 'nope'])
+
+                    expect(visibility(map)).toEqual([
+                        ['admin-1-boundary', 'none'],
+                        ['unlisted-label', 'none'],
+                    ])
+                    expect(adapter.getBasemapLayerVisible('unlisted-label')).toBe(false)
+                    expect(adapter.getBasemapLayerVisible('city-label')).toBe(true)
+                })
+
+                test('does not emit basemaplayers', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    withStyle(adapter._basemap)
+                    const heard = vi.fn()
+                    adapter.on('basemaplayers', heard)
+
+                    adapter.setBasemapForceHidden(['unlisted-label'])
+
+                    expect(heard).not.toHaveBeenCalled()
+                })
+
+                test('a checkbox cannot reveal a force-hidden layer', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    const map = adapter._basemap
+                    withStyle(map)
+                    adapter.setBasemapForceHidden(['unlisted-label'])
+                    const before = visibility(map).length
+
+                    adapter.setBasemapLayersVisible(['unlisted-label'], true)
+
+                    expect(visibility(map)).toHaveLength(before)
+                    expect(adapter.getBasemapLayerVisible('unlisted-label')).toBe(false)
+                })
+
+                test('a checkbox still toggles a layer that is not force-hidden', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    const map = adapter._basemap
+                    withStyle(map)
+                    adapter.setBasemapForceHidden(['unlisted-label'])
+                    const before = visibility(map).length
+
+                    adapter.setBasemapLayersVisible(['city-label'], false)
+                    adapter.setBasemapLayersVisible(['city-label'], true)
+
+                    expect(visibility(map).slice(before)).toEqual([
+                        ['city-label', 'none'],
+                        ['city-label', 'visible'],
+                    ])
+                })
+
+                test('clearing the set brings the layers back, but not one the style hid itself', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    const map = adapter._basemap
+                    withStyle(map, {
+                        layers: [
+                            ...RICH_STYLE.layers,
+                            { id: 'alt-label', type: 'symbol', layout: { visibility: 'none' } },
+                        ],
+                    })
+                    map.getLayoutProperty = (id) => (id === 'alt-label' ? 'none' : undefined)
+
+                    adapter.setBasemapForceHidden([])
+                    expect(visibility(map)).toEqual([])
+
+                    adapter.setBasemapForceHidden(['unlisted-label', 'alt-label'])
+                    expect(visibility(map)).toEqual([['unlisted-label', 'none']])
+                    map._layout.length = 0
+
+                    adapter.setBasemapForceHidden([])
+                    expect(visibility(map)).toEqual([['unlisted-label', 'visible']])
+                })
+
+                test('a pane gets the same treatment on load and on update', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    withStyle(adapter._basemap)
+                    const pane = { div: document.createElement('div'), mapDiv: null, map: null }
+                    adapter._buildPaneBasemap(pane)
+                    adapter._sbsPanes = [pane, { map: null }]
+                    withStyle(pane.map)
+
+                    adapter.setBasemapForceHidden(['unlisted-label'])
+                    expect(visibility(pane.map)).toEqual([])
+
+                    fireStyleLoad(pane.map)
+                    expect(visibility(pane.map)).toEqual([['unlisted-label', 'none']])
+
+                    pane.map._layout.length = 0
+                    adapter.setBasemapForceHidden([])
+                    expect(visibility(pane.map)).toEqual([['unlisted-label', 'visible']])
+                })
+
+                test('the ids carry over a style switch and apply on load', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    const map = adapter._basemap
+                    map.setStyle = vi.fn()
+                    withStyle(map)
+
+                    adapter.setBasemapForceHidden(['unlisted-label', 'new-label'])
+                    adapter.setBasemapStyle('https://example.com/other.json')
+                    map._layout.length = 0
+
+                    withStyle(map, {
+                        layers: [
+                            { id: 'road', type: 'line' },
+                            { id: 'new-label', type: 'symbol' },
+                        ],
+                    })
+                    fireStyleLoad(map)
+
+                    expect(visibility(map)).toEqual([['new-label', 'none']])
+                })
+            })
+
+            test.describe('getBasemapStyleLayers', () => {
+                const STYLE = {
+                    layers: [
+                        { id: 'water', type: 'fill', paint: {} },
+                        { id: 'city-label', type: 'symbol' },
+                        { id: 'td-point-marker', type: 'symbol' },
+                    ],
+                }
+
+                test('returns id and type, leaving out TerraDraw layers', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    adapter._basemap.getStyle = () => STYLE
+
+                    expect(adapter.getBasemapStyleLayers()).toEqual([
+                        { id: 'water', type: 'fill' },
+                        { id: 'city-label', type: 'symbol' },
+                    ])
+                })
+
+                test('is null while a style swap is in flight', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    adapter._basemap.setStyle = vi.fn()
+                    adapter._basemap.getStyle = () => STYLE
+
+                    adapter.setBasemapStyle('https://example.com/other.json')
+
+                    expect(adapter.getBasemapStyleLayers()).toBeNull()
+                })
+
+                test('is null when the style cannot be read', () => {
+                    const { adapter } = initAdapter(MAPLIBRE_BASEMAP)
+                    adapter._basemap.getStyle = () => {
+                        throw new Error('Style is not done loading')
+                    }
+
+                    expect(adapter.getBasemapStyleLayers()).toBeNull()
+                })
+            })
         })
 
         // maplibre diffs a new style against the current one and announces
