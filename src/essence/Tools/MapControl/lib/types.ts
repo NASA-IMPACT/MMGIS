@@ -9,7 +9,7 @@ export type BasemapStyle = { name: string }
  * 'mixed' when some of its layers are on and some off.
  */
 export type BasemapGroupState = {
-    /** A group's name; a child's is `<parent>/<child>`. */
+    /** Unique across groups and children; passed back when toggling. */
     id: string
     name: string
     state: 'on' | 'off' | 'mixed'
