@@ -4,8 +4,8 @@
  */
 
 import {
+    Layer,
     WebMercatorViewport,
-    type Layer,
     type PickingInfo,
     type TransitionInterpolator,
 } from '@deck.gl/core'
@@ -238,6 +238,49 @@ async function fetchImageTile(
     if (!isImageTileResponse(response)) return null
     return await createImageBitmap(await response.blob(), {
         premultiplyAlpha: 'none',
+    })
+}
+
+type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
+
+type MvtLoadOptions = {
+    mvt?: object
+    fetch?: unknown
+    core?: { fetch?: unknown }
+}
+
+/**
+ * The MVTLayer `fetch` prop: tile requests reach deck.gl's default fetch with
+ * a retrying fetch function that takes a caller's fetch options as its init.
+ * The TileJSON and a caller's own fetch function pass through untouched.
+ */
+const mvtFetch: DeckFetch = (url, context) => {
+    // Read on each call so a test spy on `defaultProps.fetch.value` is seen.
+    const defaultFetch = (
+        Layer.defaultProps as unknown as { fetch: { value: DeckFetch } }
+    ).fetch.value
+    const loadOptions = context.loadOptions as MvtLoadOptions | undefined
+    if (!loadOptions?.mvt) return defaultFetch(url, context)
+    // loaders.gl reads the top-level `fetch` ahead of `core.fetch`.
+    const { fetch: topLevelFetch, ...otherLoadOptions } = loadOptions
+    const configured = topLevelFetch ?? loadOptions.core?.fetch
+    if (typeof configured === 'function') return defaultFetch(url, context)
+    // The signal goes to the retrying function rather than to the default,
+    // which replaces `core.fetch` with an options object when handed one.
+    const { signal, ...otherContext } = context
+    return defaultFetch(url, {
+        ...otherContext,
+        loadOptions: {
+            ...otherLoadOptions,
+            core: {
+                ...loadOptions.core,
+                fetch: (tileUrl: string) =>
+                    fetchWithRetry(tileUrl, {
+                        ...(configured as RequestInit | undefined),
+                        signal: signal as AbortSignal | undefined,
+                    }),
+            },
+        },
     })
 }
 
@@ -726,6 +769,10 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                     getFillColor: legendFingerprint,
                     getLineColor: legendFingerprint,
                 },
+                // Asks again for a tile the service turned away for a passing
+                // reason, which deck.gl would otherwise keep as failed for as
+                // long as the tile stays cached.
+                fetch: mvtFetch,
                 ...nativeOptions,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker
