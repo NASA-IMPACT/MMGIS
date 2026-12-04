@@ -50,6 +50,7 @@ import {
 import { resolveInitialBasemap } from './basemapStyles'
 import {
     basemapGroupStates,
+    basemapLayersToHide,
     findBasemapGroup,
     parseBasemapGroups,
 } from './basemapGroups'
@@ -104,6 +105,19 @@ function currentBasemapGroups() {
         (id) => Map_.engine.getBasemapLayerVisible(id),
         (id) => Map_.engine.hasBasemapLayer(id)
     )
+}
+
+/** Hide the style's labels and boundaries that no group lists. */
+function hideUnlistedBasemapLayers() {
+    const engine = Map_.engine
+    if (
+        typeof engine?.getBasemapStyleLayers !== 'function' ||
+        typeof engine.setBasemapForceHidden !== 'function'
+    )
+        return
+    const styleLayers = engine.getBasemapStyleLayers()
+    if (!styleLayers) return
+    engine.setBasemapForceHidden(basemapLayersToHide(styleLayers, _basemapGroups))
 }
 
 let Map_ = {
@@ -456,10 +470,14 @@ let Map_ = {
             reEmit('mousemove', 'map:mousemove')
             // The engine says its basemap layers changed (a toggle from any
             // caller, or a new style); the bus carries the groups' new states.
-            const onBasemapLayers = () =>
+            const onBasemapLayers = () => {
+                hideUnlistedBasemapLayers()
                 window.mmgisAPI.emit('map:basemapGroupsChanged', { groups: currentBasemapGroups() })
+            }
             engine.on('basemaplayers', onBasemapLayers)
             _providerCleanups.push(() => engine.off('basemaplayers', onBasemapLayers))
+            // The style may have loaded before this listener was added.
+            hideUnlistedBasemapLayers()
 
             // Feature click → bus. Plugins (e.g. AOI Inspect) consume
             // `map:featureClick` to react to clicks on layers created via
