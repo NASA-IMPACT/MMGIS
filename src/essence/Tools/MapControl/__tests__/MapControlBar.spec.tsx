@@ -1,7 +1,7 @@
 import React, { act } from 'react'
 import { describe, test, expect, afterEach } from 'vitest'
 import { MapControlBar } from '../lib/geo/MapControlBar/MapControlBar'
-import type { ActionIcon } from '../lib/types'
+import type { ActionIcon, BasemapGroup } from '../lib/types'
 import { mount, click } from '../../_shared/__tests__/reactHarness'
 
 /**
@@ -201,62 +201,323 @@ const openBasemapPopover = async (container: HTMLElement) => {
     )!
     await click(btn)
 }
-const labelsCheckbox = () =>
-    document.body.querySelector<HTMLInputElement>('.blocks-basemap-panel__labels input')
 const basemapPanel = () => document.body.querySelector('.blocks-basemap-panel')
+/** A group's line, by the name on it. */
+const groupRow = (name: string) =>
+    Array.from(document.body.querySelectorAll('.blocks-basemap-panel__group-row')).find(
+        (row) => row.querySelector('.blocks-basemap-panel__group-name')?.textContent === name,
+    )!
+const groupSwitch = (name: string) => groupRow(name).querySelector('[role="switch"]')!
+const groupChevron = (name: string) => groupRow(name).querySelector('[aria-expanded]')
+/** A child's checkbox, by the name beside it; null while its group is folded. */
+const childCheckbox = (name: string) =>
+    Array.from(document.body.querySelectorAll('.blocks-basemap-panel__child'))
+        .find((l) => l.textContent === name)
+        ?.querySelector('input') ?? null
 
-describe('MapControlBar basemap labels', () => {
-    test('is a checked checkbox beside the heading when the labels show', async () => {
-        const { container, unmount } = await mount(
-            <MapControlBar basemapStyles={STYLES} basemapLabelsVisible onToggleBasemapLabels={() => {}} />,
-        )
+type Toggle = [string, boolean]
+const child = (name: string, state: 'on' | 'off' | 'mixed') => ({
+    id: `Borders/${name}`,
+    name,
+    state,
+})
+/** Borders with Countries, States and Counties in the given states. */
+const borders = (
+    state: 'on' | 'off' | 'mixed',
+    countries: 'on' | 'off',
+    states: 'on' | 'off',
+    counties: 'on' | 'off' = 'off',
+) => ({
+    id: 'Borders',
+    name: 'Borders',
+    state,
+    children: [child('Countries', countries), child('States', states), child('Counties', counties)],
+})
+const LABELS = { id: 'Labels', name: 'Labels', state: 'on' as const }
+
+const mountBar = (groups: BasemapGroup[], toggled: Toggle[] = []) => {
+    const bar = (next: BasemapGroup[]) => (
+        <MapControlBar
+            basemapStyles={STYLES}
+            basemapGroups={next}
+            onToggleBasemapGroup={(id, v) => toggled.push([id, v])}
+        />
+    )
+    return mount(bar(groups)).then((mounted) => ({
+        ...mounted,
+        /** The map reporting its groups afresh. */
+        report: (next: BasemapGroup[]) => mounted.rerender(bar(next)),
+    }))
+}
+
+describe('MapControlBar basemap groups', () => {
+    test('gives each group a switch, on while any of its layers shows', async () => {
+        const { container, unmount } = await mountBar([
+            borders('mixed', 'on', 'off'),
+            LABELS,
+            { id: 'Roads', name: 'Roads', state: 'off' },
+        ])
         await openBasemapPopover(container)
 
-        const box = labelsCheckbox()!
-        expect(box.checked).toBe(true)
-        expect(box.closest('.blocks-basemap-panel__header')).not.toBeNull()
-        expect(box.closest('label')!.textContent).toBe('Labels')
+        expect(groupSwitch('Borders').getAttribute('aria-checked')).toBe('true')
+        expect(groupSwitch('Labels').getAttribute('aria-checked')).toBe('true')
+        expect(groupSwitch('Roads').getAttribute('aria-checked')).toBe('false')
+        expect(groupSwitch('Roads').getAttribute('aria-label')).toBe('Show Roads')
 
         await unmount()
     })
 
-    test('is unchecked when the labels are hidden', async () => {
-        const { container, unmount } = await mount(
-            <MapControlBar
-                basemapStyles={STYLES}
-                basemapLabelsVisible={false}
-                onToggleBasemapLabels={() => {}}
-            />,
-        )
+    test('lists the groups after the styles', async () => {
+        const { container, unmount } = await mountBar([LABELS])
         await openBasemapPopover(container)
-        expect(labelsCheckbox()!.checked).toBe(false)
+
+        const rows = basemapPanel()!.querySelectorAll('.blocks-basemap-panel__row')
+        const groups = basemapPanel()!.querySelector('.blocks-basemap-panel__groups')!
+        expect(
+            rows[rows.length - 1].compareDocumentPosition(groups) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy()
+
         await unmount()
     })
 
-    test('is left out when the map cannot toggle labels, and the styles still list', async () => {
-        const { container, unmount } = await mount(
-            <MapControlBar basemapStyles={STYLES} basemapLabelsVisible={null} onToggleBasemapLabels={() => {}} />,
-        )
+    test('are left out without groups, and the styles still list', async () => {
+        const { container, unmount } = await mountBar([])
         await openBasemapPopover(container)
-        expect(labelsCheckbox()).toBeNull()
+        expect(basemapPanel()!.querySelector('.blocks-basemap-panel__groups')).toBeNull()
         expect(basemapPanel()!.querySelectorAll('.blocks-basemap-panel__row')).toHaveLength(2)
         await unmount()
     })
 
-    test('reports the new state and keeps the popover open', async () => {
-        const toggled: boolean[] = []
-        const { container, unmount } = await mount(
-            <MapControlBar
-                basemapStyles={STYLES}
-                basemapLabelsVisible
-                onToggleBasemapLabels={(v) => toggled.push(v)}
-            />,
+    test('keeps children folded away until their chevron is used', async () => {
+        const { container, unmount } = await mountBar([borders('mixed', 'on', 'off'), LABELS])
+        await openBasemapPopover(container)
+
+        const chevron = groupChevron('Borders')!
+        expect(chevron.getAttribute('aria-expanded')).toBe('false')
+        expect(childCheckbox('Countries')).toBeNull()
+        // A group without children has nothing to unfold.
+        expect(groupChevron('Labels')).toBeNull()
+
+        await click(chevron)
+        expect(chevron.getAttribute('aria-expanded')).toBe('true')
+        expect(document.getElementById(chevron.getAttribute('aria-controls')!)).not.toBeNull()
+        expect(childCheckbox('Countries')!.checked).toBe(true)
+        expect(childCheckbox('States')!.checked).toBe(false)
+
+        await click(chevron)
+        expect(childCheckbox('Countries')).toBeNull()
+
+        await unmount()
+    })
+
+    test('a group without children is switched as a whole, and the popover stays open', async () => {
+        const toggled: Toggle[] = []
+        const { container, unmount } = await mountBar(
+            [LABELS, { id: 'Roads', name: 'Roads', state: 'off' }],
+            toggled,
         )
         await openBasemapPopover(container)
-        await click(labelsCheckbox()!)
+        await click(groupSwitch('Labels'))
+        await click(groupSwitch('Roads'))
 
-        expect(toggled).toEqual([false])
+        expect(toggled).toEqual([
+            ['Labels', false],
+            ['Roads', true],
+        ])
         expect(basemapPanel()).not.toBeNull()
+
+        await unmount()
+    })
+
+    test('switching a parent off hides the whole group in one call', async () => {
+        const toggled: Toggle[] = []
+        const { container, unmount } = await mountBar([borders('mixed', 'on', 'off')], toggled)
+        await openBasemapPopover(container)
+        await click(groupSwitch('Borders'))
+
+        expect(toggled).toEqual([['Borders', false]])
+
+        await unmount()
+    })
+
+    test('switching a parent on shows only the children that were showing', async () => {
+        const toggled: Toggle[] = []
+        const { container, report, unmount } = await mountBar(
+            [borders('mixed', 'on', 'off', 'on')],
+            toggled,
+        )
+        await report([borders('off', 'off', 'off', 'off')])
+        await openBasemapPopover(container)
+        await click(groupSwitch('Borders'))
+
+        expect(toggled).toEqual([
+            ['Borders/Countries', true],
+            ['Borders/Counties', true],
+        ])
+
+        await unmount()
+    })
+
+    test('keeps the pick while the map reports after each call of a switch-on', async () => {
+        // A fake map: applies each call, and reports its groups after each one
+        // as the core emits after every request.
+        const shown: Record<string, boolean> = {
+            'Borders/Countries': true,
+            'Borders/States': false,
+            'Borders/Counties': true,
+        }
+        const toggled: Toggle[] = []
+        const snapshots: BasemapGroup[][] = []
+        const state = (on: boolean) => (on ? 'on' : 'off') as 'on' | 'off'
+        const groupsNow = (): BasemapGroup[] => {
+            const values = Object.values(shown)
+            const parent = values.every(Boolean) ? 'on' : values.some(Boolean) ? 'mixed' : 'off'
+            return [
+                borders(
+                    parent,
+                    state(shown['Borders/Countries']),
+                    state(shown['Borders/States']),
+                    state(shown['Borders/Counties']),
+                ),
+            ]
+        }
+        const apply = ([id, visible]: Toggle) => {
+            for (const key of Object.keys(shown)) {
+                if (key === id || id === 'Borders') shown[key] = visible
+            }
+            snapshots.push(groupsNow())
+        }
+        const { container, report, unmount } = await mountBar(groupsNow(), toggled)
+        const flush = async () => {
+            toggled.splice(0).forEach(apply)
+            for (const snapshot of snapshots.splice(0)) await report(snapshot)
+        }
+        await openBasemapPopover(container)
+
+        await click(groupSwitch('Borders'))
+        await flush()
+        await click(groupSwitch('Borders'))
+        const requested: Toggle[] = [...toggled]
+        await flush()
+
+        expect(requested).toEqual([
+            ['Borders/Countries', true],
+            ['Borders/Counties', true],
+        ])
+        expect(shown).toEqual({
+            'Borders/Countries': true,
+            'Borders/States': false,
+            'Borders/Counties': true,
+        })
+
+        await unmount()
+    })
+
+    test('checking a child of an on parent shows or hides it on the map', async () => {
+        const toggled: Toggle[] = []
+        const { container, unmount } = await mountBar([borders('mixed', 'on', 'off')], toggled)
+        await openBasemapPopover(container)
+        await click(groupChevron('Borders')!)
+        await click(childCheckbox('States')!)
+        await click(childCheckbox('Countries')!)
+
+        expect(toggled).toEqual([
+            ['Borders/States', true],
+            ['Borders/Countries', false],
+        ])
+
+        await unmount()
+    })
+
+    test('checking children of an off parent only edits what it will show', async () => {
+        const toggled: Toggle[] = []
+        const { container, report, unmount } = await mountBar(
+            [borders('mixed', 'on', 'off')],
+            toggled,
+        )
+        await report([borders('off', 'off', 'off')])
+        await openBasemapPopover(container)
+        await click(groupChevron('Borders')!)
+
+        // The remembered pick shows, dimmed.
+        expect(childCheckbox('Countries')!.checked).toBe(true)
+        expect(childCheckbox('States')!.checked).toBe(false)
+        expect(
+            basemapPanel()!.querySelector('.blocks-basemap-panel__children--off'),
+        ).not.toBeNull()
+
+        await click(childCheckbox('Countries')!)
+        await click(childCheckbox('States')!)
+        expect(childCheckbox('Countries')!.checked).toBe(false)
+        expect(childCheckbox('States')!.checked).toBe(true)
+        expect(toggled).toEqual([])
+
+        await click(groupSwitch('Borders'))
+        expect(toggled).toEqual([['Borders/States', true]])
+
+        await unmount()
+    })
+
+    test('remembers the pick while the popover is closed', async () => {
+        const toggled: Toggle[] = []
+        const { container, unmount } = await mountBar([borders('off', 'off', 'off')], toggled)
+        await openBasemapPopover(container)
+        await click(groupChevron('Borders')!)
+        await click(childCheckbox('Countries')!)
+        await click(childCheckbox('Counties')!)
+
+        // Close, then reopen: the panel is built afresh.
+        await openBasemapPopover(container)
+        expect(basemapPanel()).toBeNull()
+        await openBasemapPopover(container)
+        await click(groupChevron('Borders')!)
+
+        expect(childCheckbox('Countries')!.checked).toBe(false)
+        expect(childCheckbox('States')!.checked).toBe(true)
+        expect(childCheckbox('Counties')!.checked).toBe(false)
+
+        await click(groupSwitch('Borders'))
+        expect(toggled).toEqual([['Borders/States', true]])
+
+        await unmount()
+    })
+
+    test('switching on a parent with nothing checked shows the whole group', async () => {
+        const toggled: Toggle[] = []
+        const { container, report, unmount } = await mountBar(
+            [borders('mixed', 'on', 'off')],
+            toggled,
+        )
+        await openBasemapPopover(container)
+        await click(groupChevron('Borders')!)
+        // Unchecking the last showing child leaves the group off on the map.
+        await click(childCheckbox('Countries')!)
+        await report([borders('off', 'off', 'off')])
+        expect(groupSwitch('Borders').getAttribute('aria-checked')).toBe('false')
+        expect(childCheckbox('Countries')!.checked).toBe(false)
+
+        await click(groupSwitch('Borders'))
+        expect(toggled).toEqual([
+            ['Borders/Countries', false],
+            ['Borders', true],
+        ])
+
+        await unmount()
+    })
+
+    test('follows changes made to an on parent from elsewhere', async () => {
+        const toggled: Toggle[] = []
+        const { container, report, unmount } = await mountBar(
+            [borders('mixed', 'on', 'off')],
+            toggled,
+        )
+        await report([borders('mixed', 'off', 'on')])
+        await report([borders('off', 'off', 'off')])
+        await openBasemapPopover(container)
+        await click(groupSwitch('Borders'))
+
+        expect(toggled).toEqual([['Borders/States', true]])
 
         await unmount()
     })

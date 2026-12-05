@@ -4,6 +4,10 @@ export { BasemapPanel, type BasemapPanelProps } from './geo/BasemapPanel/Basemap
 export { SearchPanel, type SearchPanelProps } from './geo/SearchPanel/SearchPanel'
 export { FloatingPopover, type FloatingPopoverProps } from './FloatingPopover'
 
+// Basemap group master-switch behavior
+export { useBasemapGroupSelection } from './hooks/useBasemapGroupSelection'
+export type { BasemapGroupSelection } from './utils/basemapGroupSelection'
+
 // Config readers
 export { resolveActionIcon, type ActionIconConfig } from './resolveActionIcon'
 
@@ -12,6 +16,8 @@ export type {
     ActionIcon,
     LatLng,
     BasemapStyle,
+    BasemapGroup,
+    BasemapGroupState,
     GeocodeResult,
     MapOverlayOpts,
     MapSubscribeHandlers,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {
     ActionIcon,
+    BasemapGroup,
     BasemapStyle,
     GeocodeResult,
     LatLng,
@@ -9,6 +10,7 @@ import type {
 } from '../../types'
 import { useDebouncedSearch } from '../../hooks/useDebouncedSearch'
 import { useMeasure } from '../../hooks/useMeasure'
+import { useBasemapGroupSelection } from '../../hooks/useBasemapGroupSelection'
 import { FloatingPopover } from '../../FloatingPopover'
 import { BasemapPanel } from '../BasemapPanel/BasemapPanel'
 import { SearchPanel } from '../SearchPanel/SearchPanel'
@@ -19,9 +21,13 @@ export type MapControlBarProps = {
     basemapStyles?: BasemapStyle[]
     activeBasemap?: BasemapStyle | null
     onSelectBasemap?: (style: BasemapStyle) => void
-    /** Basemap labels on or off; null or undefined hides the control. */
-    basemapLabelsVisible?: boolean | null
-    onToggleBasemapLabels?: (visible: boolean) => void
+    /** Named basemap layer groups, a switch each in the basemap popover, with
+     *  a group's children as checkboxes behind its chevron; empty hides them. */
+    basemapGroups?: BasemapGroup[]
+    /** Asks the map to show or hide a group or one child. A parent's switch
+     *  shows only the children checked under it, one call per child, and
+     *  hides the group in a single call. */
+    onToggleBasemapGroup?: (id: string, visible: boolean) => void
 
     // Zoom
     onZoomIn?: () => void
@@ -93,8 +99,8 @@ export function MapControlBar({
     basemapStyles = [],
     activeBasemap = null,
     onSelectBasemap,
-    basemapLabelsVisible = null,
-    onToggleBasemapLabels,
+    basemapGroups = [],
+    onToggleBasemapGroup,
     onZoomIn,
     onZoomOut,
     subscribeToMap,
@@ -141,6 +147,9 @@ export function MapControlBar({
     }, [measure.stop])
 
     const closeBasemap = useCallback(() => setBasemapOpen(false), [])
+    // Held here rather than in the panel, which unmounts with its popover, so
+    // the children picked under a switched-off group are still there on reopen.
+    const groupSelection = useBasemapGroupSelection(basemapGroups, onToggleBasemapGroup)
     const closeSearch = useCallback(() => setSearchOpen(false), [])
 
     // Clear the query when the search panel closes
@@ -274,8 +283,10 @@ export function MapControlBar({
                             onSelectBasemap?.(entry)
                             setBasemapOpen(false)
                         }}
-                        labelsVisible={basemapLabelsVisible}
-                        onToggleLabels={onToggleBasemapLabels}
+                        groups={basemapGroups}
+                        groupSelection={groupSelection.selection}
+                        onToggleGroup={onToggleBasemapGroup && groupSelection.toggleGroup}
+                        onToggleGroupChild={groupSelection.toggleChild}
                     />
                 </FloatingPopover>
             )}

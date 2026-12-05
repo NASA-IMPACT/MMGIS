@@ -3,20 +3,21 @@
    stacking and the gap to the trigger; only the surface chrome lives here. */
 .blocks-basemap-panel {
     min-width: 220px;
-    max-height: 320px;
+    /* Tall enough for the styles and an open group or two without scrolling,
+       and never more than most of a short viewport. */
+    max-height: min(60vh, 420px);
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     background: var(--theme-color-white, #ffffff);
     border-radius: var(--theme-radius-0, 0);
     font-family: var(--theme-font-ui, 'Inter Variable', 'Helvetica Neue', sans-serif);
+    /* A slim scrollbar, so it takes little of the rows' right-hand padding. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-color-base-light, #a9aeb1) transparent;
 
     &__header {
         flex-shrink: 0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: var(--theme-spacing-1, 0.5rem);
         padding: var(--theme-spacing-1, 0.5rem) var(--theme-spacing-105, 0.75rem) var(--theme-spacing-05, 0.25rem);
         font-size: var(--theme-font-size-3xs, 0.75rem);
         font-weight: var(--theme-font-weight-bold, 700);
@@ -25,28 +26,209 @@
         color: var(--theme-color-base, #77777a);
     }
 
-    /* The labels on/off checkbox at the end of the header row: plain case
-       and weight so it reads as a control, not a second heading. */
-    &__labels {
+    /* "Map details": the layer groups, under the style list behind a rule. */
+    &__groups {
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        margin-top: var(--theme-spacing-05, 0.25rem);
+        padding-bottom: var(--theme-spacing-05, 0.25rem);
+        border-top: var(--theme-border-width-sm, 1px) solid var(--theme-color-base-lighter, #dfe1e2);
+        font-size: var(--theme-font-size-2xs, 0.88rem);
+    }
+
+    &__group {
+        display: flex;
+        flex-direction: column;
+    }
+
+    /* A group's line: its name on the left, its switch on the right. */
+    &__group-row {
+        display: flex;
+        align-items: center;
+        gap: var(--theme-spacing-1, 0.5rem);
+        padding: 0 var(--theme-spacing-105, 0.75rem);
+    }
+
+    /* A group's chevron and name, folding its children open and shut. The
+       negative margin lines the chevron glyph up with the style names. */
+    &__expand {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: -5px;
+        padding: 6px 0;
+        background: transparent;
+        border: none;
+        color: var(--theme-color-base-dark, #565c65);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: color 0.1s ease;
+
+        svg {
+            flex-shrink: 0;
+            color: var(--theme-color-base, #77777a);
+            transition: transform 0.12s ease, color 0.1s ease;
+        }
+
+        &--open svg {
+            transform: rotate(90deg);
+        }
+
+        &:hover,
+        &:hover svg {
+            color: var(--theme-color-primary, #1c67e3);
+        }
+
+        &:focus-visible {
+            outline: var(--theme-border-width-md, 2px) solid var(--theme-color-primary, #1c67e3);
+            outline-offset: 2px;
+        }
+    }
+
+    &__group-name {
+        overflow: hidden;
+        color: inherit;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+
+        /* A group without children has no chevron; its name keeps the column
+           the others' names sit in. */
+        &--leaf {
+            flex: 1;
+            min-width: 0;
+            padding: 6px 0 6px 13px;
+            color: var(--theme-color-base-dark, #565c65);
+        }
+    }
+
+    /* A group's on/off switch: a pill track with a round knob that slides
+       across. */
+    &__switch {
+        position: relative;
+        flex-shrink: 0;
+        width: 22px;
+        height: 12px;
+        padding: 0;
+        background: var(--theme-color-base-light, #a9aeb1);
+        border: none;
+        border-radius: var(--theme-radius-pill, 999px);
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+
+        /* The track is smaller than a comfortable pointer target, so an
+           unpainted box around it takes the clicks too. */
+        &::before {
+            content: '';
+            position: absolute;
+            inset: -8px -6px;
+        }
+
+        &::after {
+            content: '';
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 8px;
+            height: 8px;
+            background: var(--theme-color-white, #ffffff);
+            border-radius: 50%;
+            transition: transform 0.12s ease;
+        }
+
+        &:hover {
+            background: var(--theme-color-base, #77777a);
+        }
+
+        &[aria-checked='true'] {
+            background: var(--theme-color-primary, #1c67e3);
+
+            &::after {
+                transform: translateX(10px);
+            }
+
+            &:hover {
+                background: var(--theme-color-primary-dark, #0b3d91);
+            }
+        }
+
+        &:focus-visible {
+            outline: var(--theme-border-width-md, 2px) solid var(--theme-color-primary, #1c67e3);
+            outline-offset: 2px;
+        }
+    }
+
+    /* A group's children, set in under its name. */
+    &__children {
+        display: flex;
+        flex-direction: column;
+        padding: 0 var(--theme-spacing-105, 0.75rem) var(--theme-spacing-05, 0.25rem)
+            calc(var(--theme-spacing-105, 0.75rem) + 13px);
+
+        /* The group is off: the checks are the pick it will show again, so
+           they stay editable and only read as inactive. */
+        &--off {
+            opacity: 0.5;
+        }
+    }
+
+    /* A child's checkbox and name. The line's height is the label's padding,
+       so neighbouring lines leave no dead strip between their targets. */
+    &__child {
         display: inline-flex;
         align-items: center;
-        gap: var(--theme-spacing-05, 0.25rem);
-        font-weight: var(--theme-font-weight-normal, 400);
-        letter-spacing: 0;
-        text-transform: none;
-        color: var(--theme-color-ink, #1b1b1b);
+        gap: var(--theme-spacing-1, 0.5rem);
+        padding: var(--theme-spacing-05, 0.25rem) 0;
+        color: var(--theme-color-base-dark, #565c65);
         cursor: pointer;
         white-space: nowrap;
+        transition: color 0.1s ease;
 
+        &:hover {
+            color: var(--theme-color-base-darker, #444447);
+        }
+
+        /* Drawn by hand, since a native checkbox's corners cannot be squared:
+           an outlined box, filled with a white tick when checked and a white
+           dash when half the child's layers show. */
         input {
+            appearance: none;
+            flex-shrink: 0;
+            width: 14px;
+            height: 14px;
             margin: 0;
-            accent-color: var(--theme-color-primary, #1c67e3);
+            background: var(--theme-color-white, #ffffff) center / 12px 12px no-repeat;
+            border: var(--theme-border-width-sm, 1px) solid var(--theme-color-base, #77777a);
+            border-radius: var(--theme-radius-0, 0);
             cursor: pointer;
+            transition: background-color 0.1s ease, border-color 0.1s ease;
+
+            &:checked,
+            &:indeterminate {
+                background-color: var(--theme-color-primary, #1c67e3);
+                border-color: var(--theme-color-primary, #1c67e3);
+            }
+
+            &:checked {
+                background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2l2 2 4-4.4' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E");
+            }
+
+            &:indeterminate {
+                background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 5h5' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E");
+            }
 
             &:focus-visible {
                 outline: var(--theme-border-width-md, 2px) solid var(--theme-color-primary, #1c67e3);
                 outline-offset: 2px;
             }
+        }
+
+        /* Pointing anywhere on the line marks the box, not only at the box. */
+        &:hover input {
+            border-color: var(--theme-color-primary, #1c67e3);
         }
     }
 
@@ -65,12 +247,16 @@
         border: none;
         cursor: pointer;
         text-align: left;
-        color: var(--theme-color-base, #77777a);
+        /* A button does not inherit the panel's font family on its own. */
+        font-family: inherit;
+        color: var(--theme-color-base-dark, #565c65);
         transition: background-color 0.1s ease, color 0.1s ease;
 
+        /* Pointing at a row tints it and darkens its name; only the selected
+           row turns its name primary. */
         &:hover {
             background: var(--theme-color-primary-lightest, #eaf0fd);
-            color: var(--theme-color-primary, #1c67e3);
+            color: var(--theme-color-base-darker, #444447);
         }
 
         /* Core's global `*:focus { outline: none }` strips the native ring, so
@@ -80,12 +266,12 @@
             outline-offset: -2px;
         }
 
-        /* The selected basemap. Stated after :hover so pointing at the row that
-           is already selected keeps it filled. */
+        /* The selected basemap: a light primary tint with the name in primary.
+           Stated after :hover so pointing at it keeps the primary name. */
         &--active,
         &--active:hover {
-            background: var(--theme-color-primary, #1c67e3);
-            color: var(--theme-color-white, #ffffff);
+            background: var(--theme-color-primary-lightest, #eaf0fd);
+            color: var(--theme-color-primary, #1c67e3);
 
             .blocks-basemap-panel__label {
                 font-weight: var(--theme-font-weight-semibold, 600);
@@ -103,7 +289,7 @@
         text-overflow: ellipsis;
     }
 
-    /* The selected row is filled, so the thumbnail carries no marker of its
+    /* The selected row is tinted, so the thumbnail carries no marker of its
        own — it only shows the style it stands for. */
     &__thumb {
         width: 44px;
@@ -111,5 +297,20 @@
         flex-shrink: 0;
         object-fit: cover;
         border-radius: var(--theme-radius-0, 0);
+        /* A hairline inside the edge, so a pale style's swatch keeps its
+           outline on the white surface and on the selected row's tint. */
+        box-shadow: inset 0 0 0 var(--theme-border-width-sm, 1px) var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        &__row,
+        &__expand,
+        &__expand svg,
+        &__switch,
+        &__switch::after,
+        &__child,
+        &__child input {
+            transition: none;
+        }
     }
 }
