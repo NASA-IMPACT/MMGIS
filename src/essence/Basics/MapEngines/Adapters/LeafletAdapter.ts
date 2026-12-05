@@ -1660,12 +1660,12 @@ export default class LeafletAdapter implements IMapEngine<any, any, any>, IMapEn
         }
     }
 
-    setBasemapStyle(styleUrl: string): boolean {
+    setBasemapStyle(styleUrl: string, accessToken?: string): boolean {
         if (!this._map) return false
         const spec = this._resolveBasemapTileSpec({
             provider: this._inferProvider(styleUrl),
             style: styleUrl,
-            accessToken: this._basemapAccessToken,
+            accessToken: accessToken || this._basemapAccessToken,
         })
         if (!spec) return false
         this._removeBasemapLayer()

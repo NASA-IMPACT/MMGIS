@@ -1555,7 +1555,9 @@ const getComponent = (
                           c,
                           inlineHelp,
                           getIn(item, icom.field),
-                          `${com.field}.${idx}.${icom.field}`
+                          `${com.field}.${idx}.${icom.field}`,
+                          dispatch,
+                          fieldDefaults
                         )
                       : getComponent(
                           icom,
@@ -1567,7 +1569,9 @@ const getComponent = (
                           c,
                           inlineHelp,
                           getIn(item, icom.field),
-                          `${com.field}.${idx}.${icom.field}`
+                          `${com.field}.${idx}.${icom.field}`,
+                          dispatch,
+                          fieldDefaults
                         )}
                   </Grid>
                 );
