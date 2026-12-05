@@ -37,6 +37,12 @@ export function resolveBasemapStyles(basemapConfig, engineType) {
           : [...maplibreDefaults]
 }
 
+// The toggle groups config for a style: its own list when it has one, else
+// the mission's msv.basemap.groups.
+export function basemapGroupsConfig(style, basemapConfig) {
+    return Array.isArray(style?.groups) ? style.groups : basemapConfig?.groups
+}
+
 // Returns the switchable styles, which one is active, and `basemap`: the
 // option the engine boots on (the mission's config with the active style).
 export function resolveInitialBasemap(basemapConfig, engineType, requestedName) {

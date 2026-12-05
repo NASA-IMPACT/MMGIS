@@ -457,7 +457,7 @@
         {
           "field": "msv.basemap.groups",
           "name": "Basemap Toggle Groups",
-          "description": "Groups of basemap style layers shown as checkboxes in the basemap panel. Only the groups listed here are shown. Each group has a unique 'name' and either lists the style layer ids it toggles in 'layers', or has 'children', each with its own unique 'name' and 'layers' (one level deep: children cannot have children). A parent's checkbox toggles all its children. Like: [{ \"name\": \"Borders\", \"children\": [{ \"name\": \"Countries\", \"layers\": [\"admin-0-boundary\"] }, { \"name\": \"States\", \"layers\": [\"admin-1-boundary\"] }] }, { \"name\": \"Cities\", \"layers\": [\"settlement-major-label\"] }]. Layer ids come from the Style URL above; a group or child with none of its layers in the current basemap style is hidden, so groups for another style only show once that style is picked. When at least one group is set, label layers and layers whose id contains \"boundary\" that are not listed here are hidden.",
+          "description": "Groups of basemap style layers shown as checkboxes in the basemap panel. Only the groups listed here are shown. Each group has a unique 'name' and either lists the style layer ids it toggles in 'layers', or has 'children', each with its own unique 'name' and 'layers' (one level deep: children cannot have children). A parent's checkbox toggles all its children. Like: [{ \"name\": \"Borders\", \"children\": [{ \"name\": \"Countries\", \"layers\": [\"admin-0-boundary\"] }, { \"name\": \"States\", \"layers\": [\"admin-1-boundary\"] }] }, { \"name\": \"Cities\", \"layers\": [\"settlement-major-label\"] }]. Layer ids come from the Style URL above; a group or child with none of its layers in the current basemap style is hidden, so groups for another style only show once that style is picked. When at least one group is set, label layers and layers whose id contains \"boundary\" that are not listed here are hidden. A basemap in the Basemaps list below can list its own groups instead.",
           "type": "json",
           "width": 12
         },
@@ -496,6 +496,14 @@
               "type": "upload",
               "subdir": "Basemaps",
               "allowUrl": true,
+              "width": 12
+            },
+            {
+              "field": "groups",
+              "name": "Toggle Groups",
+              "description": "This basemap's own toggle groups, written like Basemap Toggle Groups above, with layer ids from this basemap's style. Leave empty to use Basemap Toggle Groups; [] shows no groups.",
+              "type": "json",
+              "height": "160px",
               "width": 12
             }
           ]

@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
 import { MAP_ENGINE } from '../../src/essence/Basics/MapEngines/types/engine.ts'
 import {
+    basemapGroupsConfig,
     resolveBasemapStyles,
     resolveInitialBasemap,
 } from '../../src/essence/Basics/Map_/basemapStyles'
@@ -168,5 +169,23 @@ describe('resolveInitialBasemap', () => {
         expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, '').activeIndex).toBe(2)
         expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, undefined).activeIndex).toBe(2)
         expect(warn).not.toHaveBeenCalled()
+    })
+})
+
+describe('basemapGroupsConfig', () => {
+    const mission = { groups: [{ name: 'Borders', layers: ['admin-0-boundary'] }] }
+
+    test("is the style's own groups when it lists any, an empty list included", () => {
+        const own = [{ name: 'Roads', layers: ['road'] }]
+
+        expect(basemapGroupsConfig({ name: 'A', groups: own }, mission)).toBe(own)
+        expect(basemapGroupsConfig({ name: 'B', groups: [] }, mission)).toEqual([])
+    })
+
+    test("falls back to the mission's groups otherwise", () => {
+        expect(basemapGroupsConfig({ name: 'A' }, mission)).toBe(mission.groups)
+        // Configure stores {} for a JSON field left empty.
+        expect(basemapGroupsConfig({ name: 'A', groups: {} }, mission)).toBe(mission.groups)
+        expect(basemapGroupsConfig(undefined, mission)).toBe(mission.groups)
     })
 })
