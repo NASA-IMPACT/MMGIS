@@ -468,6 +468,28 @@ export const mmgisOnDataCoverageChanged = (
         handler(payload as LayerDataCoverageChange),
     )
 
+/** The wire shape of 'layers:loadingChanged'. */
+export type LayerLoadingChange = { layerName: string; loading: boolean }
+
+/**
+ * Layers with requests in flight, keyed by layer UUID, true for each; an idle
+ * layer is absent. Null against a core that does not register the handler.
+ */
+export const mmgisGetLayerLoading = (): Promise<Record<
+    string,
+    boolean
+> | null> => {
+    return mmgisRequestIfProvided<Record<string, boolean>>('layers:getLoading')
+}
+
+/** Follow layers as they start and finish loading. */
+export const mmgisOnLayerLoadingChanged = (
+    handler: (change: LayerLoadingChange) => void,
+): EventCleanup =>
+    mmgisOn('layers:loadingChanged', (payload) =>
+        handler(payload as LayerLoadingChange),
+    )
+
 /** A geographic extent as `[[south, west], [north, east]]`. */
 export type LayerBounds = [[number, number], [number, number]]
 

@@ -22,6 +22,8 @@ let runRequests: unknown[]
 let configReads: number
 let listeners: Map<string, Set<(payload?: unknown) => void>>
 let gate: Promise<void> | null
+let loadingAnswer: Record<string, boolean>
+let loadingGate: Promise<void> | null
 let mounted: Mounted | null
 let sparseTitle: string
 let setRunAnswer: unknown
@@ -47,6 +49,8 @@ beforeEach(() => {
     configReads = 0
     listeners = new Map()
     gate = null
+    loadingAnswer = {}
+    loadingGate = null
     mounted = null
     sparseTitle = 'Sparse'
     const handlers: Record<string, () => unknown> = {
@@ -76,6 +80,13 @@ beforeEach(() => {
         },
         'layers:getAllOpacities': () => ({}),
         'layers:getListed': () => listed,
+        // Answers with the layers loading when asked, as core does; a held
+        // gate only delays the answer reaching the adapter.
+        'layers:getLoading': async () => {
+            const answer = { ...loadingAnswer }
+            if (loadingGate) await loadingGate
+            return answer
+        },
         'layers:getTree': () => tree,
         'layers:toggleGroup': () => groupToggle,
         'layers:getDataCoverage': () =>
@@ -173,6 +184,87 @@ describe('MMGISLayerManagerAdapter data coverage', () => {
         await mounted!.unmount()
         mounted = null
         expect(listeners.get(EVENT)?.size ?? 0).toBe(0)
+    })
+})
+
+const LOADING = 'layers:loadingChanged'
+
+describe('MMGISLayerManagerAdapter layer loading', () => {
+    const spinning = () =>
+        Array.from(
+            mounted!.container.querySelectorAll('.blocks-layer-legend__loading-ring'),
+        ).map((el) => el.closest('[data-legend-id]')!.getAttribute('data-legend-id'))
+    const announceLoading = (layerName: string, loading: boolean) =>
+        emit(LOADING, { layerName, loading })
+
+    test('marks the layer core announces as loading, and clears it when idle', async () => {
+        await mountAdapter()
+        expect(spinning()).toEqual([])
+
+        await announceLoading(SPARSE, true)
+        expect(spinning()).toEqual([SPARSE])
+
+        await announceLoading(SPARSE, false)
+        expect(spinning()).toEqual([])
+    })
+
+    test('marks the layers already loading when it mounts', async () => {
+        loadingAnswer = { [CONTINUOUS]: true }
+        await mountAdapter()
+        expect(spinning()).toEqual([CONTINUOUS])
+
+        await announceLoading(CONTINUOUS, false)
+        expect(spinning()).toEqual([])
+    })
+
+    test('an announcement outranks the answer read at mount before it', async () => {
+        loadingAnswer = { [SPARSE]: true, [CONTINUOUS]: true }
+        let release!: () => void
+        loadingGate = new Promise((resolve) => (release = resolve))
+        await mountAdapter()
+        await announceLoading(SPARSE, false)
+
+        release()
+        await settle()
+        expect(spinning()).toEqual([CONTINUOUS])
+    })
+
+    test('keeps a change announced while a refresh was reading', async () => {
+        await mountAdapter()
+
+        let release!: () => void
+        gate = new Promise((resolve) => (release = resolve))
+        await emit('layers:listChanged')
+        await announceLoading(SPARSE, true)
+        await announceLoading(CONTINUOUS, true)
+        await announceLoading(CONTINUOUS, false)
+
+        gate = null
+        release()
+        await settle()
+        expect(spinning()).toEqual([SPARSE])
+    })
+
+    test('a switched-off layer shows nothing until it is switched on', async () => {
+        visible = { [SPARSE]: false, [CONTINUOUS]: true }
+        await mountAdapter()
+        await announceLoading(SPARSE, true)
+        expect(titlesIn()).toEqual(['Sparse', 'Continuous'])
+        expect(spinning()).toEqual([])
+
+        visible = { [SPARSE]: true, [CONTINUOUS]: true }
+        await emit('layer:visibilityChange', { layerName: SPARSE, visible: true })
+        await settle()
+        expect(spinning()).toEqual([SPARSE])
+    })
+
+    test('drops its subscription on unmount', async () => {
+        await mountAdapter()
+        expect(listeners.get(LOADING)?.size).toBe(1)
+
+        await mounted!.unmount()
+        mounted = null
+        expect(listeners.get(LOADING)?.size ?? 0).toBe(0)
     })
 })
 

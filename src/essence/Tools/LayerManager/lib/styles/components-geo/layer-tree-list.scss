@@ -2,7 +2,8 @@
    layer rows around it; its children sit under a rule that marks the depth.
 
    Every row's leading controls fall in the same columns: the drag handle,
-   then the chevron (a blank of its width on a layer row), then the switch.
+   then the chevron (the status slot, of its width, on a layer row), then the
+   switch.
    A level's children start one column in, so their handles sit under the
    group's chevron.
 
@@ -14,8 +15,8 @@
 $tree-column: 22px;
 $tree-handle-gap: 0px;
 $tree-column-gap: 8px;
-/* A layer row's indent for the content under its title, as the row sets it:
-   the switch (16px) and the title gap (12px). */
+/* A layer row's indent for the content under its title, past the columns
+   above: the switch (16px) and the title gap (12px). */
 $tree-row-content-indent: 28px;
 
 .blocks-layer-tree {
@@ -75,7 +76,9 @@ $tree-row-content-indent: 28px;
         }
     }
 
-    /* Both close the header's wider gap down to the column gaps above. */
+    /* All close the header's wider gap down to the column gaps above. A
+       layer row's status slot stands in the chevron's column, so its switch
+       lines up with a group's. */
     .blocks-layer-legend__drag-handle {
         margin-right: calc(#{$tree-handle-gap} - var(--theme-spacing-105, 0.75rem));
     }
@@ -84,13 +87,12 @@ $tree-row-content-indent: 28px;
         margin-left: calc(#{$tree-column-gap} - var(--theme-spacing-105, 0.75rem));
     }
 
-    /* A layer row keeps the chevron's column blank, so its switch lines up
-       with a group's. */
-    .blocks-layer-legend__header > .blocks-layer-legend__checkbox-wrapper {
-        margin-left: $tree-column + $tree-column-gap;
+    .blocks-layer-legend__status-slot {
+        width: $tree-column;
+        margin-right: calc(#{$tree-column-gap} - var(--theme-spacing-105, 0.75rem));
     }
 
-    /* The row's content under its title moves over by the same blank column. */
+    /* The row's content under its title sits past the same column. */
     .blocks-layer-legend {
         &__marks,
         &__run,

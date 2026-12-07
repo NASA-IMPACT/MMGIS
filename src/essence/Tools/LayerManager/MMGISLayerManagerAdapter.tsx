@@ -29,9 +29,12 @@ import {
     mmgisRequest,
     mmgisRequestIfProvided,
     mmgisOnDataCoverageChanged,
+    mmgisGetLayerLoading,
+    mmgisOnLayerLoadingChanged,
     mmgisGetLayerTree,
     mmgisGetLayerConfigs,
     type LayerDataCoverageChange,
+    type LayerLoadingChange,
     type LayerTreeNode,
     mmgisGetLayerColormaps,
     mmgisGetLayerColormapColors,
@@ -254,6 +257,48 @@ export function MMGISLayerManagerAdapter() {
         [applyCoverageChange],
     )
 
+    // Layers core reports as having requests in flight, by layer UUID. Held
+    // apart from the rows so a refresh, which rebuilds the rows from an
+    // earlier read, cannot overwrite a change announced while it ran.
+    const [loadingIds, setLoadingIds] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    )
+    // Ids an announcement has already spoken for; the seed defers to them.
+    const announcedLoading = useRef(new Set<string>())
+    const applyLoadingChange = useCallback(
+        ({ layerName, loading: isLoading }: LayerLoadingChange) => {
+            if (!layerName) return
+            announcedLoading.current.add(layerName)
+            setLoadingIds((ids) => {
+                if (ids.has(layerName) === isLoading) return ids
+                const next = new Set(ids)
+                if (isLoading) next.add(layerName)
+                else next.delete(layerName)
+                return next
+            })
+        },
+        [],
+    )
+    useEffect(
+        () => mmgisOnLayerLoadingChanged(applyLoadingChange),
+        [applyLoadingChange],
+    )
+    // A layer already loading when the panel mounts announces nothing more
+    // until it finishes, so read where things stand once core can answer.
+    const seedLoading = useCallback(() => {
+        mmgisGetLayerLoading().then(
+            (answer) => {
+                const ids = Object.keys(answer ?? {}).filter(
+                    (id) => !announcedLoading.current.has(id),
+                )
+                if (ids.length > 0)
+                    setLoadingIds((held) => new Set([...held, ...ids]))
+            },
+            () => {},
+        )
+    }, [])
+    useMMGISHandlerReady('layers:getLoading', seedLoading)
+
     // Whether the layer has somewhere to zoom to. Core answers null both for a
     // layer with no extent and for a core too old to know the question, and
     // either way the action leads nowhere.
@@ -291,8 +336,16 @@ export function MMGISLayerManagerAdapter() {
     )
 
     const nodes = useMemo<LayerListNode[]>(
-        () => buildLayerList(layers, grouping?.tree, grouping?.groups, grouping?.states),
-        [layers, grouping],
+        () =>
+            buildLayerList(
+                layers.map((row) =>
+                    loadingIds.has(row.id) ? { ...row, loading: true } : row,
+                ),
+                grouping?.tree,
+                grouping?.groups,
+                grouping?.states,
+            ),
+        [layers, loadingIds, grouping],
     )
 
     // 'layers:getAll' is registered by Layers_.fina() during mission load.

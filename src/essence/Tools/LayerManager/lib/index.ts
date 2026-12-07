@@ -14,6 +14,9 @@ export {
     DataCoverageWarning,
     type DataCoverageWarningProps,
 } from './geo/DataCoverageWarning/DataCoverageWarning'
+export {
+    LayerLoadingIndicator,
+} from './geo/LayerLoadingIndicator/LayerLoadingIndicator'
 
 export type {
     Layer,
