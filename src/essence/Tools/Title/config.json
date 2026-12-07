@@ -67,6 +67,17 @@
                 ]
             },
             {
+                "components": [
+                    {
+                        "field": "variables.tagText",
+                        "name": "Tag Text",
+                        "description": "A short label (e.g. 'Beta') shown as a tag beside the logo and title. Leave empty to hide the tag.",
+                        "type": "text",
+                        "width": 12
+                    }
+                ]
+            },
+            {
                 "name": "Action Button",
                 "description": "Configure an optional action button displayed on the side of the title.",
                 "components": [
