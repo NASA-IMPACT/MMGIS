@@ -1,3 +1,7 @@
+$logo-min-height: 2rem;
+$logo-max-height: 3.25rem;
+$logo-max-width: 12rem;
+
 .blocks-title {
     display: flex;
     flex-direction: column;
@@ -42,14 +46,18 @@
         align-items: center;
         justify-content: center;
         height: 100%;
-        max-height: 3.25rem;
         flex-shrink: 0;
     }
 
+    // The logo fills the bar's height when that height is known and otherwise
+    // keeps its natural size; either way it stays between $logo-min-height and
+    // $logo-max-height, and wide logos stop at $logo-max-width.
     &__logo-img {
         height: 100%;
         width: auto;
-        max-height: 3.25rem;
+        min-height: $logo-min-height;
+        max-height: $logo-max-height;
+        max-width: $logo-max-width;
         object-fit: contain;
     }
 
@@ -83,6 +91,21 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    &__tag {
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+        padding: var(--theme-spacing-05, 0.25rem) var(--theme-spacing-1, 0.5rem);
+        background: var(--theme-color-primary, var(--color-a));
+        color: var(--theme-color-white, #fff);
+        border-radius: var(--theme-radius-sm, 0.25rem);
+        font-family: var(--theme-font-ui, 'Public Sans', sans-serif);
+        font-size: var(--theme-font-size-2xs, 0.75rem);
+        font-weight: var(--theme-font-weight-bold, 700);
+        line-height: var(--theme-line-height-1, 1);
+        white-space: nowrap;
     }
 
     &__action-container {
@@ -147,7 +170,7 @@
         }
 
         .blocks-title__header {
-            flex: 1 1 100%;
+            flex: 0 1 auto;
         }
 
         .blocks-title__action-container {
@@ -156,9 +179,10 @@
             margin-left: 0;
         }
 
-        .blocks-title__logo,
         .blocks-title__logo-img {
-            max-height: 2rem;
+            min-height: 1.5rem;
+            max-height: $logo-min-height;
+            max-width: 8rem;
         }
 
         .blocks-title__icon {

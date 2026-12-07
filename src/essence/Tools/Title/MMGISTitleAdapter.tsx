@@ -36,6 +36,7 @@ type TitleToolVars = {
     showLogo?: boolean
     showTitleText?: boolean
     logoLink?: string
+    tagText?: string
     actionButtonText?: string
     actionButtonLink?: string
 }
@@ -47,6 +48,7 @@ type TitleState = {
     showLogo: boolean
     showTitleText: boolean
     logoLink: string | null
+    tagText: string
     actionButtonText: string
     actionButtonLink: string
 }
@@ -58,6 +60,7 @@ const INITIAL_STATE: TitleState = {
     showLogo: true,
     showTitleText: true,
     logoLink: null,
+    tagText: '',
     actionButtonText: '',
     actionButtonLink: '',
 }
@@ -92,6 +95,8 @@ export function MMGISTitleAdapter() {
                 showLogo: v.showLogo !== false,
                 showTitleText: v.showTitleText !== false,
                 logoLink: toExternalUrl(v.logoLink),
+                tagText:
+                    typeof v.tagText === 'string' ? v.tagText.trim() : '',
                 actionButtonText: v.actionButtonText || '',
                 actionButtonLink: v.actionButtonLink || '',
             })
@@ -117,6 +122,7 @@ export function MMGISTitleAdapter() {
             showLogo={state.showLogo}
             showTitleText={state.showTitleText}
             logoLink={state.logoLink}
+            tagText={state.tagText}
             showAction={!!state.actionButtonLink}
             actionLabel={state.actionButtonText}
             actionTitle={state.actionButtonLink}
