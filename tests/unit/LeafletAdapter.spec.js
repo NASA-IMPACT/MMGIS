@@ -1749,3 +1749,25 @@ test.describe('LeafletAdapter - popups', () => {
         expect(onClose).not.toHaveBeenCalled()
     })
 })
+
+test.describe('LeafletAdapter - setBasemapStyle', () => {
+    test("requests a mapbox style with its own token, else the mission's", () => {
+        setup()
+        const urls = []
+        global.L.tileLayer = (url) => {
+            urls.push(url)
+            return { addTo() { return this }, bringToBack() {} }
+        }
+        const adapter = new LeafletAdapter()
+        adapter.init({
+            containerId: 'map',
+            basemap: { provider: 'mapbox', style: 'mapbox://styles/u/a', accessToken: 'pk.mission' },
+        })
+
+        adapter.setBasemapStyle('mapbox://styles/u/b', 'pk.own')
+        adapter.setBasemapStyle('mapbox://styles/u/c')
+
+        expect(urls[1]).toContain('access_token=pk.own')
+        expect(urls[2]).toContain('access_token=pk.mission')
+    })
+})

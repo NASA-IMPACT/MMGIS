@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapControlBar, resolveActionIcon } from './lib'
-import type { ActionIcon, BasemapStyle } from './lib'
+import type { ActionIcon, BasemapGroup, BasemapStyle } from './lib'
 // The shared share-menu control (_shared/share) — same look
 // and behaves identically wherever it's hosted. Importing the lib barrel also
 // loads its (host-class-scoped) styles.
 import { ShareMenu, resolveIncludeLegend } from '../_shared/share'
 import { resolveAction } from '../_shared/actions/resolveAction'
 import { resolveIconClass } from '../_shared/content/iconClass'
+import { resolveMissionAssetUrl } from '../_shared/content/uploadKey'
 import { useMMGISToolVars } from '../_shared/adapters/useMMGISToolVars'
 import { useMMGISHandlerReady } from '../_shared/adapters/useMMGISHandlerReady'
 import { mmgisGetMissionPath } from '../_shared/adapters/mmgisAPI'
@@ -18,7 +19,8 @@ import {
 import { getBasemaps } from './adapters/getBasemaps'
 import {
     selectBasemap,
-    setBasemapLabelsVisible,
+    setBasemapGroupVisible,
+    onBasemapGroupsChanged,
     zoomIn,
     zoomOut,
     subscribeToMap,
@@ -74,7 +76,7 @@ function withResolvedIcon(
 export function MMGISMapControlAdapter() {
     const [basemapStyles, setBasemapStyles] = useState<BasemapStyle[]>([])
     const [activeBasemap, setActiveBasemap] = useState<BasemapStyle | null>(null)
-    const [basemapLabels, setBasemapLabels] = useState<boolean | null>(null)
+    const [basemapGroups, setBasemapGroups] = useState<BasemapGroup[]>([])
     const [shareBusy, setShareBusy] = useState(false)
     const [shareCopied, setShareCopied] = useState(false)
     const copiedTimer = useRef<number | null>(null)
@@ -171,31 +173,44 @@ export function MMGISMapControlAdapter() {
     // Fetch once the map registers its basemap handlers. An empty style list
     // then means the mission genuinely has no basemap — not "not ready yet".
     const fetchBasemaps = useCallback(() => {
-        getBasemaps().then(({ styles, active, labelsVisible }) => {
+        getBasemaps().then(({ styles, active, groups }) => {
             setBasemapStyles(styles)
             setActiveBasemap(active)
-            setBasemapLabels(labelsVisible)
+            setBasemapGroups(groups)
         })
     }, [])
     useMMGISHandlerReady('map:getBasemapStyles', fetchBasemaps)
+
+    // Thumbnails are stored like other uploads, often mission-relative.
+    const resolvedBasemapStyles = useMemo(
+        () =>
+            basemapStyles.map((s) =>
+                s.thumbnail
+                    ? { ...s, thumbnail: resolveMissionAssetUrl(s.thumbnail, missionPath) }
+                    : s
+            ),
+        [basemapStyles, missionPath]
+    )
 
     const onSelectBasemap = useCallback((style: BasemapStyle) => {
         setActiveBasemap(style)
         selectBasemap(style)
     }, [])
 
-    const onToggleBasemapLabels = useCallback((visible: boolean) => {
-        setBasemapLabels(visible)
-        setBasemapLabelsVisible(visible)
+    // Groups come only from the map's change event, so changes made by any
+    // caller show too.
+    useEffect(() => onBasemapGroupsChanged(setBasemapGroups), [])
+    const onToggleBasemapGroup = useCallback((id: string, visible: boolean) => {
+        setBasemapGroupVisible(id, visible)
     }, [])
 
     return (
         <MapControlBar
-            basemapStyles={showBasemapSwitcher ? basemapStyles : []}
+            basemapStyles={showBasemapSwitcher ? resolvedBasemapStyles : []}
             activeBasemap={showBasemapSwitcher ? activeBasemap : null}
             onSelectBasemap={showBasemapSwitcher ? onSelectBasemap : undefined}
-            basemapLabelsVisible={showBasemapSwitcher ? basemapLabels : null}
-            onToggleBasemapLabels={showBasemapSwitcher ? onToggleBasemapLabels : undefined}
+            basemapGroups={showBasemapSwitcher ? basemapGroups : []}
+            onToggleBasemapGroup={showBasemapSwitcher ? onToggleBasemapGroup : undefined}
             onZoomIn={showZoom ? zoomIn : undefined}
             onZoomOut={showZoom ? zoomOut : undefined}
             subscribeToMap={showMeasure ? subscribeToMap : undefined}

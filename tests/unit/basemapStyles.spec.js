@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
 import { MAP_ENGINE } from '../../src/essence/Basics/MapEngines/types/engine.ts'
 import {
+    basemapGroupsConfig,
     resolveBasemapStyles,
     resolveInitialBasemap,
 } from '../../src/essence/Basics/Map_/basemapStyles'
@@ -41,6 +42,18 @@ describe('resolveBasemapStyles', () => {
 
         expect(styles).toEqual(configured)
         expect(styles).not.toBe(configured)
+    })
+
+    test('skips configured rows missing a name or style', () => {
+        const styles = resolveBasemapStyles(
+            {
+                provider: 'maplibre',
+                styles: [{}, { name: 'Half' }, { style: 'https://y/style.json' }, { name: 'Mine', style: 'https://x/style.json' }],
+            },
+            MAP_ENGINE.DECKGL
+        )
+
+        expect(names(styles)).toEqual(['Mine'])
     })
 })
 
@@ -120,6 +133,22 @@ describe('resolveInitialBasemap', () => {
         expect(config.style).toBe('mapbox://styles/mapbox/streets-v12')
     })
 
+    test("boots on the style's own token over the mission's", () => {
+        const config = {
+            ...mapbox('mapbox://styles/mapbox/streets-v12'),
+            accessToken: 'pk.mission',
+            styles: [
+                { name: 'Streets', style: 'mapbox://styles/mapbox/streets-v12', accessToken: 'pk.own' },
+                { name: 'Dark', style: 'mapbox://styles/mapbox/dark-v11' },
+            ],
+        }
+
+        expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL).basemap.accessToken).toBe('pk.own')
+        expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, 'Dark').basemap.accessToken).toBe(
+            'pk.mission'
+        )
+    })
+
     test('hands the engine nothing switchable without a provider', () => {
         expect(resolveInitialBasemap(undefined, MAP_ENGINE.DECKGL)).toEqual({
             styles: [],
@@ -140,5 +169,23 @@ describe('resolveInitialBasemap', () => {
         expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, '').activeIndex).toBe(2)
         expect(resolveInitialBasemap(config, MAP_ENGINE.DECKGL, undefined).activeIndex).toBe(2)
         expect(warn).not.toHaveBeenCalled()
+    })
+})
+
+describe('basemapGroupsConfig', () => {
+    const mission = { groups: [{ name: 'Borders', layers: ['admin-0-boundary'] }] }
+
+    test("is the style's own groups when it lists any, an empty list included", () => {
+        const own = [{ name: 'Roads', layers: ['road'] }]
+
+        expect(basemapGroupsConfig({ name: 'A', groups: own }, mission)).toBe(own)
+        expect(basemapGroupsConfig({ name: 'B', groups: [] }, mission)).toEqual([])
+    })
+
+    test("falls back to the mission's groups otherwise", () => {
+        expect(basemapGroupsConfig({ name: 'A' }, mission)).toBe(mission.groups)
+        // Configure stores {} for a JSON field left empty.
+        expect(basemapGroupsConfig({ name: 'A', groups: {} }, mission)).toBe(mission.groups)
+        expect(basemapGroupsConfig(undefined, mission)).toBe(mission.groups)
     })
 })

@@ -8,6 +8,7 @@ import {
     constructVectorLayer,
     constructSublayers,
 } from '../Layers_/LayerConstructors'
+import { unpackFeatureProperties } from '../Layers_/packedProperties'
 import Filtering from '../Layers_/Filtering/Filtering'
 import Viewer_ from '../Viewer_/Viewer_'
 import Globe_ from '../Globe_/Globe_'
@@ -46,8 +47,19 @@ import {
     LeafletAdapter,
     DeckGLAdapter,
 } from '../MapEngines/index'
-import { resolveInitialBasemap } from './basemapStyles'
-import { buildDeckLayer, buildDeckCOGLayer } from '../MapEngines/Adapters/DeckGLHelpers'
+import { basemapGroupsConfig, resolveInitialBasemap } from './basemapStyles'
+import {
+    basemapGroupLayerIds,
+    basemapGroupStates,
+    basemapLayersToHide,
+    findBasemapGroup,
+    parseBasemapGroups,
+} from './basemapGroups'
+import {
+    buildDeckLayer,
+    buildDeckCOGLayer,
+    restyleDeckLayer,
+} from '../MapEngines/Adapters/DeckGLHelpers'
 import MapComparison from './MapComparison'
 import MapPopup_ from '../MapPopup_/MapPopup_'
 
@@ -69,6 +81,45 @@ const IMAGE_DEFAULT_COLOR_RAMP = 'binary'
 let _providerCleanups = []
 
 let _basemap = { styles: [], activeIndex: 0 }
+// The active basemap's toggle groups (see basemapGroupsConfig).
+let _basemapGroups = []
+
+/** Whether the engine can show, hide and look up basemap style layers. */
+function engineTogglesBasemapLayers() {
+    return Boolean(
+        Map_.engine &&
+            typeof Map_.engine.setBasemapLayersVisible === 'function' &&
+            typeof Map_.engine.getBasemapLayerVisible === 'function' &&
+            typeof Map_.engine.hasBasemapLayer === 'function'
+    )
+}
+
+/**
+ * The groups with each one's state, holding only the groups with a layer
+ * in the current style; empty when the engine cannot toggle basemap layers,
+ * so no checkboxes show.
+ */
+function currentBasemapGroups() {
+    if (!engineTogglesBasemapLayers()) return []
+    return basemapGroupStates(
+        _basemapGroups,
+        (id) => Map_.engine.getBasemapLayerVisible(id),
+        (id) => Map_.engine.hasBasemapLayer(id)
+    )
+}
+
+/** Hide the style's labels and boundaries that no group lists. */
+function hideUnlistedBasemapLayers() {
+    const engine = Map_.engine
+    if (
+        typeof engine?.getBasemapStyleLayers !== 'function' ||
+        typeof engine.setBasemapForceHidden !== 'function'
+    )
+        return
+    const styleLayers = engine.getBasemapStyleLayers()
+    if (!styleLayers) return
+    engine.setBasemapForceHidden(basemapLayersToHide(styleLayers, _basemapGroups))
+}
 
 let Map_ = {
     /** The native map object (L.Map for Leaflet, Deck for deck.gl). Kept for backward compatibility with existing callers. */
@@ -151,6 +202,9 @@ let Map_ = {
             L_.configData.msv.basemap,
             engineType,
             L_.FUTURES.basemap
+        )
+        _basemapGroups = parseBasemapGroups(
+            basemapGroupsConfig(_basemap.styles[_basemap.activeIndex], L_.configData.msv.basemap)
         )
 
         const initOptions = {
@@ -330,15 +384,37 @@ let Map_ = {
                         return false
                     }
                     const selectedStyle = _basemap.styles[index]
+                    const groupsBefore = basemapGroupsConfig(
+                        _basemap.styles[_basemap.activeIndex],
+                        L_.configData.msv.basemap
+                    )
                     if (!Map_.engine || typeof Map_.engine.setBasemapStyle !== 'function') {
                         console.warn('[map:setBasemap] The active engine does not support basemap switching')
                         return false
                     }
-                    if (Map_.engine.setBasemapStyle(selectedStyle.style) === false) {
+                    // A style's own token wins over the mission-wide one.
+                    const accessToken =
+                        selectedStyle.accessToken || L_.configData.msv.basemap?.accessToken
+                    if (Map_.engine.setBasemapStyle(selectedStyle.style, accessToken) === false) {
                         console.warn(`[map:setBasemap] Engine could not apply style: "${styleName}"`)
                         return false
                     }
                     _basemap.activeIndex = index
+                    const groupsAfter = basemapGroupsConfig(selectedStyle, L_.configData.msv.basemap)
+                    if (groupsAfter !== groupsBefore) {
+                        const outgoingIds = basemapGroupLayerIds(_basemapGroups)
+                        _basemapGroups = parseBasemapGroups(groupsAfter)
+                        // A layer switched off through the outgoing groups may
+                        // have no checkbox on this basemap, so it is turned
+                        // back on rather than left hidden for good.
+                        if (engineTogglesBasemapLayers() && outgoingIds.length > 0) {
+                            Map_.engine.setBasemapLayersVisible(outgoingIds, true)
+                        }
+                        hideUnlistedBasemapLayers()
+                        window.mmgisAPI.emit('map:basemapGroupsChanged', {
+                            groups: currentBasemapGroups(),
+                        })
+                    }
                     return true
                 }),
                 window.mmgisAPI.provide('map:getBasemap', () =>
@@ -347,26 +423,25 @@ let Map_ = {
                 window.mmgisAPI.provide('map:getBasemapStyles', () => {
                     return [..._basemap.styles]
                 }),
-                // Basemap labels can only be switched off on an engine whose
-                // basemap is a vector style (deck.gl); raster tiles carry
-                // theirs baked in. Three questions, one answer each.
-                window.mmgisAPI.provide('map:supportsBasemapLabels', () => {
-                    return Boolean(
-                        Map_.engine &&
-                            typeof Map_.engine.setBasemapLabelsVisible === 'function' &&
-                            typeof Map_.engine.getBasemapLabelsVisible === 'function'
-                    )
-                }),
-                window.mmgisAPI.provide('map:setBasemapLabelsVisible', (visible) => {
-                    if (!Map_.engine || typeof Map_.engine.setBasemapLabelsVisible !== 'function') {
-                        console.warn('[map:setBasemapLabelsVisible] The active engine cannot toggle basemap labels')
+                // Named groups of basemap layers, from the mission config.
+                // The core owns which ids form a group; the engine only
+                // shows or hides ids. Changes arrive as
+                // `map:basemapGroupsChanged` (see the engine re-emits below).
+                window.mmgisAPI.provide('map:getBasemapGroups', () => currentBasemapGroups()),
+                window.mmgisAPI.provide('map:setBasemapGroupVisible', ({ id, visible } = {}) => {
+                    const group = findBasemapGroup(_basemapGroups, id)
+                    if (!group) {
+                        console.warn(`[map:setBasemapGroupVisible] No basemap group "${id}"`)
                         return false
                     }
-                    return Map_.engine.setBasemapLabelsVisible(visible !== false) !== false
-                }),
-                window.mmgisAPI.provide('map:getBasemapLabelsVisible', () => {
-                    if (!Map_.engine || typeof Map_.engine.getBasemapLabelsVisible !== 'function') return true
-                    return Map_.engine.getBasemapLabelsVisible()
+                    if (!engineTogglesBasemapLayers()) {
+                        console.warn('[map:setBasemapGroupVisible] The active engine cannot toggle basemap layers')
+                        return false
+                    }
+                    // Every id in the group, the current style's or not: the
+                    // choice holds for the whole group, so a style that has
+                    // the others shows them the same way.
+                    return Map_.engine.setBasemapLayersVisible(group.layers, visible !== false) !== false
                 }),
                 window.mmgisAPI.provide('map:zoomIn', () => {
                     if (!Map_.engine || typeof Map_.engine.getZoom !== 'function') return false
@@ -418,6 +493,16 @@ let Map_ = {
             // Pointer streams consumed by plugins (e.g. measure tools, overlays).
             reEmit('click', 'map:click')
             reEmit('mousemove', 'map:mousemove')
+            // The engine says its basemap layers changed (a toggle from any
+            // caller, or a new style); the bus carries the groups' new states.
+            const onBasemapLayers = () => {
+                hideUnlistedBasemapLayers()
+                window.mmgisAPI.emit('map:basemapGroupsChanged', { groups: currentBasemapGroups() })
+            }
+            engine.on('basemaplayers', onBasemapLayers)
+            _providerCleanups.push(() => engine.off('basemaplayers', onBasemapLayers))
+            // The style may have loaded before this listener was added.
+            hideUnlistedBasemapLayers()
 
             // Feature click → bus. Plugins (e.g. AOI Inspect) consume
             // `map:featureClick` to react to clicks on layers created via
@@ -624,6 +709,34 @@ let Map_ = {
             this.engine.removeLayer(this.nativeLayer(layer))
             layer = null
         }
+    },
+    /**
+     * Repaint a built vector, vector tile or query layer from its current
+     * style configuration, keeping the data it already holds.
+     * @param {object} layerObj - An entry of `L_.layers.data`.
+     * @returns {boolean} Whether there was a built layer to repaint. One not
+     *   yet built reads its style when it is.
+     */
+    restyleLayer: function (layerObj) {
+        const name = layerObj.name
+        const built = this.nativeLayer(L_.layers.layer[name])
+        if (!built || typeof built !== 'object') return false
+        const style = layerObj.style || {}
+        if (typeof built.clone === 'function') {
+            // deck.gl: the engine restyles the copy it holds, keeping that
+            // copy's opacity and visibility; the registry's copy is the one
+            // a later re-add draws, so it is restyled too.
+            const legend = layerObj._legend
+            if (L_.layers.layer[name] === built)
+                L_.layers.layer[name] = restyleDeckLayer(built, style, legend)
+            this.engine.updateLayer(name, { style, legend })
+        } else if (typeof built.setStyle === 'function' && built.options?.style) {
+            // A Leaflet GeoJSON layer re-runs its style function over every
+            // feature. Markers drawn as icons keep the colour they were built
+            // with.
+            built.setStyle(built.options.style)
+        } else return false
+        return true
     },
     refreshLayer: async function (
         layerObj,
@@ -1006,6 +1119,8 @@ async function makeLayer(
         // Every builder above is awaited, so the layer exists by now. Image
         // and video finish on their own schedule and hand off themselves.
         handOffToEngine(layerObj, mapContext)
+
+        L_.ensureColorByRamp(layerName)
 
         // release hold on layer
         L_._layersBeingMade[layerName] = false
@@ -1996,12 +2111,7 @@ function makeVectorTileLayer(layerObj, mapContext = null) {
         maxNativeZoom: layerObj.maxNativeZoom,
         getFeatureId: (function (vtId) {
             return function (f) {
-                if (
-                    f.properties.properties &&
-                    typeof f.properties.properties === 'string'
-                ) {
-                    f.properties = JSON.parse(f.properties.properties)
-                }
+                f.properties = unpackFeatureProperties(f.properties)
                 return f.properties[vtId]
             }
         })(layerObj.style.vtId),

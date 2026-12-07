@@ -4,8 +4,8 @@
  */
 
 import {
+    Layer,
     WebMercatorViewport,
-    type Layer,
     type PickingInfo,
     type TransitionInterpolator,
 } from '@deck.gl/core'
@@ -22,8 +22,11 @@ import { Tiles3DLoader } from '@loaders.gl/3d-tiles'
 import { WMSImageSource } from '@loaders.gl/wms'
 import { color as parseColor } from 'd3'
 
-import { compileLegendStyle, resolveLegendStyle } from '../../Layers_/LegendStyle'
+import { compileLegendStyle } from '../../Layers_/LegendStyle'
+import { compileColorBy, resolveFeatureColors } from '../../Layers_/ColorBy'
+import { unpackFeatureProperties } from '../../Layers_/packedProperties'
 import { FLAT_LAYER_PARAMETERS } from './flatLayerParameters'
+import { fetchWithRetry, isRetryableStatus } from './fetchWithRetry'
 
 import type { LatLng, LatLngLike, BoundsLike, PointLike, PaddingLike } from '../types/geometry'
 import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions } from '../types/layers'
@@ -159,15 +162,17 @@ export function pickInfoToResult(info: PickingInfo): FeaturePickResult {
 
 /**
  * The bag a feature's property names are looked up against: a GeoJSON
- * feature's `.properties`, or a plain data record read directly.
+ * feature's `.properties`, or a plain data record read directly. Properties a
+ * geodataset vector tile packs into one JSON string are unpacked, as the
+ * Leaflet engine unpacks them.
  * @param object - GeoJSON feature or plain data record.
  * @returns Null when there is nothing to read properties from.
  */
 function featureProperties(object: unknown): Record<string, unknown> | null {
     if (object == null || typeof object !== 'object') return null
-    return (
+    return unpackFeatureProperties(
         (object as { properties?: Record<string, unknown> }).properties ??
-        (object as Record<string, unknown>)
+            (object as Record<string, unknown>)
     )
 }
 
@@ -215,7 +220,8 @@ export function isImageTileResponse(response: TileResponseLike): boolean {
 /**
  * Fetches one raster tile, resolving to null for anything that is not an
  * image so an absent tile is drawn as absent rather than handed to the
- * decoder as a texture.
+ * decoder as a texture. Rejects when the request is still turned away after
+ * its retries, so the layer's tile error handler fires.
  *
  * `premultiplyAlpha: 'none'` mirrors the ImageLoader options deck.gl registers
  * for its own tile pipeline, so alpha is composited identically either way.
@@ -225,10 +231,56 @@ async function fetchImageTile(
     signal?: AbortSignal
 ): Promise<ImageBitmap | null> {
     if (!url) return null
-    const response = await fetch(url, signal ? { signal } : undefined)
+    const response = await fetchWithRetry(url, signal ? { signal } : undefined)
+    if (isRetryableStatus(response.status)) {
+        throw new Error(`Tile request turned away (${response.status})`)
+    }
     if (!isImageTileResponse(response)) return null
     return await createImageBitmap(await response.blob(), {
         premultiplyAlpha: 'none',
+    })
+}
+
+type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
+
+type MvtLoadOptions = {
+    mvt?: object
+    fetch?: unknown
+    core?: { fetch?: unknown }
+}
+
+/**
+ * The MVTLayer `fetch` prop: tile requests reach deck.gl's default fetch with
+ * a retrying fetch function that takes a caller's fetch options as its init.
+ * The TileJSON and a caller's own fetch function pass through untouched.
+ */
+const mvtFetch: DeckFetch = (url, context) => {
+    // Read on each call so a test spy on `defaultProps.fetch.value` is seen.
+    const defaultFetch = (
+        Layer.defaultProps as unknown as { fetch: { value: DeckFetch } }
+    ).fetch.value
+    const loadOptions = context.loadOptions as MvtLoadOptions | undefined
+    if (!loadOptions?.mvt) return defaultFetch(url, context)
+    // loaders.gl reads the top-level `fetch` ahead of `core.fetch`.
+    const { fetch: topLevelFetch, ...otherLoadOptions } = loadOptions
+    const configured = topLevelFetch ?? loadOptions.core?.fetch
+    if (typeof configured === 'function') return defaultFetch(url, context)
+    // The signal goes to the retrying function rather than to the default,
+    // which replaces `core.fetch` with an options object when handed one.
+    const { signal, ...otherContext } = context
+    return defaultFetch(url, {
+        ...otherContext,
+        loadOptions: {
+            ...otherLoadOptions,
+            core: {
+                ...loadOptions.core,
+                fetch: (tileUrl: string) =>
+                    fetchWithRetry(tileUrl, {
+                        ...(configured as RequestInit | undefined),
+                        signal: signal as AbortSignal | undefined,
+                    }),
+            },
+        },
     })
 }
 
@@ -339,10 +391,11 @@ function parseWmsUrl(url: string): {
  * not carry that property. When no `*Prop` is configured the accessor is
  * returned as a plain constant, so deck.gl skips per-feature evaluation.
  *
- * `legendData` is the layer's legend, which doubles as a style specification
- * (see LegendStyle). Its colours outrank both the `*Prop` and the flat fields,
- * matching the precedence the Leaflet vector path has always applied. It is
- * compiled here, once per layer build, because deck.gl re-runs an accessor
+ * Value-driven colours come first: the style's `colorBy` setting (see
+ * ColorBy) when it has one, otherwise `legendData`, the layer's legend, which
+ * doubles as a style specification (see LegendStyle). Either outranks both
+ * the `*Prop` and the flat fields, matching the precedence the Leaflet vector
+ * path applies. Both are compiled here, once per layer build, because deck.gl re-runs an accessor
  * over every feature whenever it regenerates that attribute — on a data
  * change, on an updateTrigger change, and for each newly loaded tile — so
  * anything hoistable belongs outside the accessor. A legend that specifies no
@@ -353,13 +406,19 @@ function resolveStyleAccessors(
     legendData?: unknown,
     legendConfigured?: boolean
 ) {
+    const colorBy = compileColorBy(style.colorBy)
     const legend = compileLegendStyle(legendData)
+    const valueStyled = Boolean(colorBy || legend)
+    const valueColors = (feature: Record<string, unknown>) =>
+        valueStyled
+            ? resolveFeatureColors(colorBy, legend, featureProperties(feature))
+            : null
 
-    // A digest of the compiled legend, for the `vectortile` case's
-    // updateTriggers. deck.gl compares accessor props as always equal, so an
-    // accessor closing over a different legend needs a trigger value that
-    // differs before it is re-run. Legends are a handful of rows.
-    const legendFingerprint = legend ? JSON.stringify(legend) : ''
+    // A digest of the compiled colorBy setting and legend, for the
+    // `vectortile` case's updateTriggers. deck.gl compares accessor props as
+    // always equal, so an accessor closing over a different setting needs a
+    // trigger value that differs before it is re-run.
+    const legendFingerprint = valueStyled ? JSON.stringify([colorBy, legend]) : ''
 
     const staticFillColor = hexToRgba(
         style.fillColor as string | undefined,
@@ -382,15 +441,14 @@ function resolveStyleAccessors(
     const radiusProp = style.radiusProp as string | undefined
 
     const getFillColor =
-        fillColorProp || fillOpacityProp || legend
+        fillColorProp || fillOpacityProp || valueStyled
             ? (feature: Record<string, unknown>) => {
-                  // A feature the legend does not cover — no such property,
-                  // or a non-numeric value — resolves to undefined here and
-                  // drops through to the *Prop and flat colours below, so it
-                  // keeps the layer's fixed colour rather than drawing black.
-                  const legendVal = legend
-                      ? resolveLegendStyle(legend, featureProperties(feature))?.fillColor
-                      : undefined
+                  // A feature value styling does not cover — no such
+                  // property, or a non-numeric value — resolves to undefined
+                  // here and drops through to the *Prop and flat colours
+                  // below, so it keeps the layer's fixed colour rather than
+                  // drawing black.
+                  const legendVal = valueColors(feature)?.fillColor
                   const hexVal = fillColorProp
                       ? (getPropValue(feature, fillColorProp) as string | undefined)
                       : undefined
@@ -412,11 +470,9 @@ function resolveStyleAccessors(
             : staticFillColor
 
     const getLineColor =
-        colorProp || opacityProp || legend
+        colorProp || opacityProp || valueStyled
             ? (feature: Record<string, unknown>) => {
-                  const legendVal = legend
-                      ? resolveLegendStyle(legend, featureProperties(feature))?.color
-                      : undefined
+                  const legendVal = valueColors(feature)?.color
                   const hexVal = colorProp
                       ? (getPropValue(feature, colorProp) as string | undefined)
                       : undefined
@@ -457,7 +513,7 @@ function resolveStyleAccessors(
     // because the layer built without it is the one deck.gl settles the
     // format on.
     const readsFeatureProperties = Boolean(
-        legend ||
+        valueStyled ||
             legendConfigured ||
             fillColorProp ||
             fillOpacityProp ||
@@ -476,6 +532,34 @@ function resolveStyleAccessors(
         legendFingerprint,
     }
 }
+
+/**
+ * A copy of a vector or vector tile layer from {@link buildDeckLayer} with its
+ * colours re-read from `style` and `legend`. Everything else, its data and
+ * loaded tiles included, is kept, so a restyle never refetches.
+ */
+export function restyleDeckLayer(
+    layer: Layer,
+    style: Record<string, unknown>,
+    legend?: unknown
+): Layer {
+    const { getFillColor, getLineColor, legendFingerprint } =
+        resolveStyleAccessors(style || {}, legend)
+    return layer.clone({
+        getFillColor,
+        getLineColor,
+        updateTriggers: {
+            ...(layer.props as { updateTriggers?: object }).updateTriggers,
+            getFillColor: legendFingerprint,
+            getLineColor: legendFingerprint,
+        },
+    } as Record<string, unknown>) as Layer
+}
+
+// Tile requests wait until no new tile has been asked for in this long, so the
+// tiles of a view the user is still zooming, panning or scrubbing past are
+// never requested.
+const TILE_REQUEST_DEBOUNCE_MS = 300
 
 /**
  * Construct a deck.gl layer from a {@link LayerOptions} spec.
@@ -519,6 +603,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
             return new TileLayer({
                 id,
                 data: o.url,
+                debounceTime: TILE_REQUEST_DEBOUNCE_MS,
                 tileSize: o.tileSize ?? 256,
                 minZoom: o.minZoom,
                 maxZoom: o.maxNativeZoom ?? o.maxZoom,
@@ -633,6 +718,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
             return new MVTLayer({
                 id,
                 data: o.url,
+                debounceTime: TILE_REQUEST_DEBOUNCE_MS,
                 minZoom: o.minZoom,
                 maxZoom: o.maxNativeZoom ?? o.maxZoom,
                 opacity: o.opacity ?? 1,
@@ -683,6 +769,10 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                     getFillColor: legendFingerprint,
                     getLineColor: legendFingerprint,
                 },
+                // Asks again for a tile the service turned away for a passing
+                // reason, which deck.gl would otherwise keep as failed for as
+                // long as the tile stays cached.
+                fetch: mvtFetch,
                 ...nativeOptions,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker

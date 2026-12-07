@@ -30,11 +30,11 @@ import { MapboxOverlay } from '@deck.gl/mapbox'
 import { Map as MaplibreGLMap, Popup as MaplibreGLPopup } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
-import type { 
-    IMapEngine, 
-    ComparisonConfig, 
+import type {
+    IMapEngine,
+    ComparisonConfig,
     ComparisonLayout,
-    MapScreenshotResult 
+    MapScreenshotResult
 } from '../IMapEngine'
 import { MAP_ENGINE } from '../types/engine'
 import type { MapEngineType } from '../types/engine'
@@ -67,6 +67,7 @@ import {
     resolveLayerId,
     pickInfoToResult,
     buildDeckLayer,
+    restyleDeckLayer,
 } from './DeckGLHelpers'
 import {
     TerraDraw,
@@ -94,6 +95,7 @@ import {
 interface BasemapStyleLayer {
     id: string
     type: string
+    'source-layer'?: string
     layout?: Record<string, unknown>
 }
 
@@ -181,6 +183,8 @@ interface BasemapInstance {
     getStyle?(): BasemapStyle | undefined
     /** Set a layout property of a style layer, `visibility` included (mapbox-gl + maplibre-gl). */
     setLayoutProperty?(layerId: string, name: string, value: unknown): unknown
+    /** Read a layout property of a style layer; `undefined` when the style leaves it unset (mapbox-gl + maplibre-gl). */
+    getLayoutProperty?(layerId: string, name: string): unknown
     /** Move a style layer before `beforeId`, or to the top of the style without one (mapbox-gl + maplibre-gl). */
     moveLayer?(layerId: string, beforeId?: string): unknown
     /** Return the WebGL canvas element the base map renders into. */
@@ -214,6 +218,7 @@ interface BasemapPopup {
 type MapboxGLModule = {
     Map?: new (options: Record<string, unknown>) => BasemapInstance
     Popup?: new (options: Record<string, unknown>) => BasemapPopup
+    accessToken?: string | null
 }
 
 /**
@@ -265,6 +270,23 @@ const TERRA_DRAW_PREFIX = 'td'
 const TERRA_DRAW_BOTTOM_LAYER_ID = `${TERRA_DRAW_PREFIX}-polygon`
 
 const isTerraDrawLayer = (id: string): boolean => id.startsWith(`${TERRA_DRAW_PREFIX}-`)
+
+/** Source layers that hold administrative borders, by vector tile schema. */
+const BORDER_SOURCE_LAYERS = new Set([
+    'boundary', // OpenMapTiles (OpenFreeMap)
+    'boundaries', // Carto
+    'admin', // Mapbox Streets
+])
+
+/**
+ * True for a style's administrative border lines: a `line` layer on a
+ * {@link BORDER_SOURCE_LAYERS} source layer, or one whose id names a border
+ * or boundary, as hand-authored styles tend to.
+ */
+const isBorderLayer = (layer: BasemapStyleLayer): boolean =>
+    layer.type === 'line' &&
+    (BORDER_SOURCE_LAYERS.has(layer['source-layer'] ?? '') ||
+        /border|boundar/i.test(layer.id))
 
 /**
  * Sort rank for a layer that was never given an explicit z-index.
@@ -486,6 +508,14 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
     private _basemapStyle: string | null = null
 
     /**
+     * The `mapbox-gl` module, kept for its module-wide `accessToken`. Maps
+     * built without a token of their own read that one on every request, so
+     * setting it before a style swap lets each basemap carry its own token,
+     * and side-by-side panes follow it. Null when the basemap is not Mapbox.
+     */
+    private _mapboxGL: MapboxGLModule | null = null
+
+    /**
      * The basemap's `Popup` class, kept for the same reason as
      * {@link _basemapCtor}: it has to come from the module the basemap's `Map`
      * came from. Null in standalone mode, and on a basemap module that exports
@@ -548,15 +578,21 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
      */
     private _onBasemapLoad = (): void => {
         this._styleSwapping = false
-        this._applyLabelVisibility(this._basemap)
+        this._applyLayerVisibility(this._basemap)
         this._syncLayers()
+        // The new style may show or hide different layers of its own.
+        this._emitEvent('basemaplayers')
     }
 
     // A style that fails to download fires only `error`, never `style.load`.
     // Any error during a swap ends the wait: the anchor is checked against
     // the live style on every sync, so at worst one sync re-anchors early.
+    // maplibre drops the old style when a swap starts, so a failed swap
+    // leaves no style to name; forgetting the URL lets a retry go through.
     private _onBasemapError = (): void => {
-        if (this._styleSwapping) this._onBasemapLoad()
+        if (!this._styleSwapping) return
+        this._basemapStyle = null
+        this._onBasemapLoad()
     }
 
     /**
@@ -705,8 +741,9 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
      * consumers the session is over, and it lets {@link _syncLayers} drop the
      * terra-draw anchor while the layers it points at are still in the style.
      */
-    setBasemapStyle(styleUrl: string): boolean {
+    setBasemapStyle(styleUrl: string, accessToken?: string): boolean {
         if (!this._basemap) return false
+        if (this._mapboxGL && accessToken) this._mapboxGL.accessToken = accessToken
         // maplibre diffs the new style against the current one and fires
         // nothing when nothing changed, so the swap would never end.
         if (styleUrl === this._basemapStyle) return true
@@ -714,51 +751,139 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         // The label anchor names a layer of the outgoing style; push the
         // layers unanchored before the swap, and anchor again on load.
         this._styleSwapping = true
+        this._missingLayersWarned.clear()
+        this._hiddenLayers.delete(this._basemap)
         this._syncLayers()
         this._basemap.setStyle(styleUrl)
         this._basemapStyle = styleUrl
-        this._sbsPanes?.forEach((pane) => pane.map?.setStyle(styleUrl))
+        this._sbsPanes?.forEach((pane) => {
+            if (!pane.map) return
+            this._hiddenLayers.delete(pane.map)
+            this._panesLoading.add(pane.map)
+            pane.map.setStyle(styleUrl)
+        })
+        return true
+    }
+
+    /** The style's layers, TerraDraw's excluded; null until the style has loaded. */
+    getBasemapStyleLayers(): { id: string; type: string }[] | null {
+        if (this._styleSwapping) return null
+        try {
+            const layers = this._basemap?.getStyle?.()?.layers
+            if (!layers) return null
+            return layers
+                .filter((layer) => !isTerraDrawLayer(layer.id))
+                .map(({ id, type }) => ({ id, type }))
+        } catch {
+            return null
+        }
+    }
+
+    /**
+     * Keep these layers hidden, whatever the checkboxes say. No
+     * `basemaplayers` event: the caller runs this from that listener.
+     */
+    setBasemapForceHidden(ids: string[]): void {
+        this._forceHiddenLayers = new Set(ids)
+        this._applyLayerVisibility(this._basemap)
+        this._sbsPanes?.forEach((pane) => this._applyLayerVisibility(pane.map))
+    }
+
+    /**
+     * Show or hide the named style layers. The adapter knows layer ids only;
+     * which ids form a group is the caller's business. Ids the style lacks
+     * are skipped with a console warning, once per style, and the choice
+     * outlives a style switch (see {@link _onBasemapLoad}).
+     *
+     * Showing brings back only what this adapter hid: a style may hide a
+     * layer of its own (an alternate language's names, say), and a group
+     * coming back must not reveal it.
+     */
+    setBasemapLayersVisible(ids: string[], visible: boolean): boolean {
+        if (!this._basemap?.setLayoutProperty) return false
+        for (const id of ids) this._layerVisibility.set(id, visible)
+        this._applyLayerVisibility(this._basemap)
+        this._sbsPanes?.forEach((pane) => this._applyLayerVisibility(pane.map))
+        this._emitEvent('basemaplayers')
         return true
     }
 
     /**
-     * Show or hide the basemap's labels: every `symbol` layer of the style,
-     * which is the place names, road shields and POI glyphs. A hidden layer
-     * stays in the style, so the label anchor the data sits under still
-     * resolves. The choice outlives a style switch (see {@link _onBasemapLoad}).
+     * Whether the main map shows the layer: false when it was switched off
+     * with {@link setBasemapLayersVisible} or the style hides it itself. A
+     * layer the style lacks reads as the choice made for it.
      */
-    setBasemapLabelsVisible(visible: boolean): boolean {
-        if (!this._basemap?.setLayoutProperty) return false
-        this._labelsVisible = visible
-        this._applyLabelVisibility(this._basemap)
-        this._sbsPanes?.forEach((pane) => this._applyLabelVisibility(pane.map))
-        return true
+    getBasemapLayerVisible(id: string): boolean {
+        if (this._layerVisibility.get(id) === false) return false
+        const map = this._basemap
+        if (this._styleSwapping || !map?.getLayer(id)) return true
+        return map.getLayoutProperty?.(id, 'visibility') !== 'none'
     }
 
-    getBasemapLabelsVisible(): boolean {
-        return this._labelsVisible
+    /**
+     * Whether the current basemap style has the layer. While a style swap is
+     * in flight the answer is unknown, and reads as true: the caller keeps
+     * what it shows rather than dropping it and bringing it back, since
+     * `basemaplayers` fires again once the new style loads.
+     */
+    hasBasemapLayer(id: string): boolean {
+        if (this._styleSwapping) return true
+        return Boolean(this._basemap?.getLayer(id))
     }
 
-    /** Hides the style's symbol layers, or shows the ones this adapter hid.
-     *  Only those: a style may hide a symbol layer of its own (an alternate
-     *  language's names, say), and labels coming back must not reveal it. */
-    private _applyLabelVisibility(map: BasemapInstance | null): void {
-        if (!map?.setLayoutProperty || this._styleSwapping) return
-        if (this._labelsVisible) {
-            for (const id of this._hiddenLabels.get(map) ?? []) {
-                if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible')
+    private _applyLayerVisibility(map: BasemapInstance | null): void {
+        if (!map?.setLayoutProperty) return
+        // A map whose style has not loaded yet gets the choice on its load.
+        if (map === this._basemap ? this._styleSwapping : this._panesLoading.has(map)) return
+        let hidden = this._hiddenLayers.get(map)
+        if (!hidden) this._hiddenLayers.set(map, (hidden = new Set()))
+
+        const hideLayer = (id: string) => {
+            // Hidden already, by the style or by an earlier call.
+            if (hidden.has(id) || map.getLayoutProperty?.(id, 'visibility') === 'none') return
+            map.setLayoutProperty!(id, 'visibility', 'none')
+            hidden.add(id)
+        }
+        const showLayer = (id: string) => {
+            if (!hidden.delete(id)) return
+            map.setLayoutProperty!(id, 'visibility', 'visible')
+        }
+
+        const forceHidden = new Set<string>()
+        for (const id of this._forceHiddenLayers) {
+            if (!map.getLayer?.(id)) continue
+            forceHidden.add(id)
+            hideLayer(id)
+        }
+
+        // Show again what is no longer force-hidden.
+        for (const id of [...hidden]) {
+            if (
+                !forceHidden.has(id) &&
+                this._layerVisibility.get(id) !== false &&
+                map.getLayer?.(id)
+            ) {
+                showLayer(id)
             }
-            this._hiddenLabels.delete(map)
-            return
         }
-        const hidden: string[] = []
-        for (const layer of map.getStyle?.()?.layers ?? []) {
-            if (layer.type !== 'symbol' || layer.layout?.visibility === 'none') continue
-            if (isTerraDrawLayer(layer.id)) continue
-            map.setLayoutProperty(layer.id, 'visibility', 'none')
-            hidden.push(layer.id)
+
+        for (const [id, visible] of this._layerVisibility) {
+            if (!map.getLayer(id)) {
+                if (!this._missingLayersWarned.has(id)) {
+                    this._missingLayersWarned.add(id)
+                    console.warn(
+                        `DeckGLAdapter: basemap layer "${id}" is not in the style ${this._basemapStyle}; skipped`
+                    )
+                }
+                continue
+            }
+            if (visible) {
+                if (forceHidden.has(id)) continue
+                showLayer(id)
+            } else {
+                hideLayer(id)
+            }
         }
-        this._hiddenLabels.set(map, hidden)
     }
 
     getContainer(): HTMLElement {
@@ -1314,11 +1439,14 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         const existing = this._layers.get(id)
         if (!existing) return existing as unknown as Layer
         if (!this._holdsDeckLayer(id, existing)) return existing
-        const updated = existing.clone({
+        let updated = existing.clone({
             ...(options.opacity !== undefined ? { opacity: options.opacity } : {}),
             ...(options.visible !== undefined ? { visible: options.visible } : {}),
             ...(options.url !== undefined ? { data: options.url } : {}),
         }) as Layer
+        // A vector layer given a style takes its colours from it and the legend.
+        if (options.style !== undefined)
+            updated = restyleDeckLayer(updated, options.style, options.legend)
         this._layers.set(id, updated)
         this._syncLayers()
         return updated
@@ -2218,10 +2346,6 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             projection: 'mercator',
             ...ANTIALIAS_OPTIONS,
         }
-        if (this._basemapOptions?.provider === 'mapbox' && this._basemapOptions.accessToken) {
-            options['accessToken'] = this._basemapOptions.accessToken
-        }
-
         const map = new this._basemapCtor!(options)
         const overlay = new MapboxOverlay({ interleaved: true, layers: [] })
         map.addControl(overlay as unknown as object)
@@ -2229,14 +2353,21 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
 
         pane.map = map
         pane.overlay = overlay
+        this._panesLoading.add(map)
 
         const onMove = () => this._onPaneCameraChange(pane, false)
         const onMoveEnd = () => this._onPaneCameraChange(pane, true)
         // The interleaved overlay drops layers set before the style loads (see
         // `_onBasemapLoad`), so a pane re-sends its own once it is ready.
         const onLoad = () => {
-            this._applyLabelVisibility(map)
+            this._panesLoading.delete(map)
+            this._applyLayerVisibility(map)
             this._renderComparisonLayers()
+        }
+        // As for the main map (see `_onBasemapError`): a style that fails to
+        // download fires only `error`, so an error ends the pane's wait.
+        const onError = () => {
+            if (this._panesLoading.has(map)) onLoad()
         }
 
         map.on('move', onMove)
@@ -2245,11 +2376,13 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         // `load` fires once; `style.load` on every style, so a swap
         // re-anchors the pane's layers on the new style's labels.
         map.on('style.load', onLoad)
+        map.on('error', onError)
         pane.offMap = () => {
             map.off('move', onMove)
             map.off('moveend', onMoveEnd)
             map.off('load', onLoad)
             map.off('style.load', onLoad)
+            map.off('error', onError)
         }
     }
 
@@ -2293,7 +2426,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
 
     /** Send one pane's layer set to whichever surface that pane renders through. */
     private _setPaneLayers(pane: SideBySidePane, layers: Layer[]): void {
-        if (pane.overlay) pane.overlay.setProps({ layers: this._anchorBelowLabels(layers, pane.map) })
+        if (pane.overlay) pane.overlay.setProps({ layers: this._anchorBelowBordersAndLabels(layers, pane.map) })
         else pane.deck?.setProps({ layers } as any)
     }
 
@@ -2387,6 +2520,8 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             if (!MapClass) throw new Error('Map not found in mapbox-gl module')
             MapboxGLMap = MapClass
             MapboxGLPopup = mapboxGL.Popup
+            if (basemap.accessToken) mapboxGL.accessToken = basemap.accessToken
+            this._mapboxGL = mapboxGL
         } catch {
             throw new Error(
                 'DeckGLAdapter: mapbox-gl is not installed. ' +
@@ -2421,10 +2556,6 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             // No preserveDrawingBuffer needed: captureScreenshot() reads the
             // canvas inside a once('render') handler, in the same frame the
             // map draws — before the drawing buffer is presented and cleared.
-        }
-
-        if (basemap.provider === 'mapbox' && basemap.accessToken) {
-            mapOptions['accessToken'] = basemap.accessToken
         }
 
         this._basemap = new MapClass(mapOptions)
@@ -2530,7 +2661,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
                   )
                   .map((layer) => layer.clone({}) as Layer)
         if (this._isOverlayMode) {
-            this._overlay?.setProps({ layers: this._anchorBelowLabels(layers, this._basemap) })
+            this._overlay?.setProps({ layers: this._anchorBelowBordersAndLabels(layers, this._basemap) })
         } else {
             this._deckSetProps({ layers })
         }
@@ -2539,51 +2670,68 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
 
     /** True from a style swap until the new style has loaded. */
     private _styleSwapping = false
-    private _labelsVisible = true
-    /** Per map, the symbol layers hidden by {@link setBasemapLabelsVisible}. */
-    private _hiddenLabels = new WeakMap<BasemapInstance, string[]>()
+    /** Style layer id to on/off, set by {@link setBasemapLayersVisible}. */
+    private _layerVisibility = new Map<string, boolean>()
+    /** Set by {@link setBasemapForceHidden}. */
+    private _forceHiddenLayers = new Set<string>()
+    /** Ids already reported missing from the current style; cleared on a swap. */
+    private _missingLayersWarned = new Set<string>()
+    /** Per map, the layers {@link setBasemapLayersVisible} hid; a new style starts empty. */
+    private _hiddenLayers = new WeakMap<BasemapInstance, Set<string>>()
+    /**
+     * Pane maps whose style has not loaded yet. Each pane loads on its own
+     * clock, so the main map's {@link _styleSwapping} cannot stand in for it.
+     */
+    private _panesLoading = new WeakSet<BasemapInstance>()
 
     /**
-     * Labels are always on top. Every text label of the style (a `symbol`
-     * layer with a `text-field`) is moved above the rest of it, in the
-     * style's own order, so the data can sit just beneath the lowest one
-     * whatever order the style was authored in. A terra-draw session keeps
-     * its layers above the labels. Returns the label ids in draw order:
-     * empty while a swap is in flight or when the style has none.
+     * Borders and labels are always on top. Every border line of the style
+     * (see {@link isBorderLayer}) and, above those, every text label (a
+     * `symbol` layer with a `text-field`) is moved above the rest of it, each
+     * group in the style's own order, so the data can sit just beneath the
+     * lowest one whatever order the style was authored in. A terra-draw
+     * session keeps its layers above them. Returns the lifted ids in draw
+     * order: empty while a swap is in flight or when the style has neither.
      */
-    private _liftLabels(map: BasemapInstance | null, style: BasemapStyle | undefined): string[] {
+    private _liftBordersAndLabels(
+        map: BasemapInstance | null,
+        style: BasemapStyle | undefined
+    ): string[] {
         if (!map || this._styleSwapping) return []
         const layers = (style?.layers ?? []).filter((layer) => !isTerraDrawLayer(layer.id))
-        const labels = layers
-            .filter((layer) => layer.type === 'symbol' && layer.layout?.['text-field'] != null)
-            .map((layer) => layer.id)
-        if (labels.length === 0) return []
+        const lifted = [
+            ...layers.filter(isBorderLayer),
+            ...layers.filter(
+                (layer) => layer.type === 'symbol' && layer.layout?.['text-field'] != null
+            ),
+        ].map((layer) => layer.id)
+        if (lifted.length === 0) return []
         const onTop = layers
-            .slice(-labels.length)
-            .every((layer, i) => layer.id === labels[i])
+            .slice(-lifted.length)
+            .every((layer, i) => layer.id === lifted[i])
         if (!onTop && typeof map.moveLayer === 'function') {
             const under =
                 this._drawingShape && map.getLayer(TERRA_DRAW_BOTTOM_LAYER_ID)
                     ? TERRA_DRAW_BOTTOM_LAYER_ID
                     : undefined
-            for (const id of labels) if (map.getLayer(id)) map.moveLayer(id, under)
+            for (const id of lifted) if (map.getLayer(id)) map.moveLayer(id, under)
         }
-        return labels.filter((id) => map.getLayer(id))
+        return lifted.filter((id) => map.getLayer(id))
     }
 
     /**
-     * Return a clone of every deck layer placed beneath the basemap's labels:
-     * the `middle` slot of a style built on Mapbox Standard, otherwise a
-     * `beforeId` on the lowest label. With no label to anchor on, a running
-     * terra-draw session anchors on its own bottom-most layer instead, since
-     * the interleaved overlay lifts unanchored layers back to the top of the
-     * style on every `styledata` and would bury the drawing.
+     * Return a clone of every deck layer placed beneath the basemap's borders
+     * and labels: the `middle` slot of a style built on Mapbox Standard,
+     * otherwise a `beforeId` on the lowest of them. With none to anchor on,
+     * a running terra-draw session anchors on its own bottom-most layer
+     * instead, since the interleaved overlay lifts unanchored layers back to
+     * the top of the style on every `styledata` and would bury the drawing.
      *
      * A map whose style has not finished loading (a freshly built side-by-side
      * pane, for one) throws from `getStyle()`. Its layers go out unanchored
      * rather than not at all; the map's `style.load` re-sends them anchored.
      */
-    private _anchorBelowLabels(layers: Layer[], map: BasemapInstance | null): Layer[] {
+    private _anchorBelowBordersAndLabels(layers: Layer[], map: BasemapInstance | null): Layer[] {
         let style: BasemapStyle | undefined
         try {
             style = map?.getStyle?.()
@@ -2594,7 +2742,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             return layers.map((layer) => layer.clone({ slot: 'middle' } as any))
         }
         const anchor =
-            this._liftLabels(map, style)[0] ??
+            this._liftBordersAndLabels(map, style)[0] ??
             (this._drawingShape && map?.getLayer(TERRA_DRAW_BOTTOM_LAYER_ID)
                 ? TERRA_DRAW_BOTTOM_LAYER_ID
                 : null)

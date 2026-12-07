@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect, beforeEach, afterEach } from 'vitest'
+import { test, expect, beforeEach, afterEach, vi } from 'vitest'
+import { Layer as DeckLayer } from '@deck.gl/core'
 import { cacheControlForKey } from '../../scripts/lib/aws-provision.js'
 import {
     resolveLatLng,
@@ -264,6 +265,98 @@ test.describe('DeckGLHelpers', () => {
             })
         })
 
+        test.describe('raster tile requests', () => {
+            const TILE = 'https://example.com/tiles/1/0/0.png'
+            const turnedAway = () => tileResponse(false, 503, 'text/plain')
+            const png = () => ({
+                ...tileResponse(true, 200, 'image/png'),
+                blob: async () => new Blob(['x']),
+            })
+            const getTileData = (signal) =>
+                buildDeckLayer('tile-retry', {
+                    type: 'tile',
+                    url: 'https://example.com/tiles/{z}/{x}/{y}.png',
+                }).props.getTileData({ url: TILE, signal })
+
+            beforeEach(() => {
+                vi.useFakeTimers()
+                vi.stubGlobal('createImageBitmap', vi.fn(async () => 'bitmap'))
+            })
+            afterEach(() => {
+                vi.useRealTimers()
+                vi.unstubAllGlobals()
+            })
+
+            test('a tile turned away once is asked for again and drawn', async () => {
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(turnedAway())
+                    .mockResolvedValueOnce(png())
+                vi.stubGlobal('fetch', fetch)
+                const p = getTileData()
+                await vi.advanceTimersByTimeAsync(1300)
+                expect(await p).toBe('bitmap')
+                expect(fetch).toHaveBeenCalledTimes(2)
+            })
+
+            test('a tile turned away every time rejects once the retries are spent', async () => {
+                const fetch = vi.fn().mockImplementation(async () => turnedAway())
+                vi.stubGlobal('fetch', fetch)
+                let outcome = 'pending'
+                const p = getTileData().then(
+                    () => (outcome = 'resolved'),
+                    (err) => (outcome = err.message)
+                )
+                // The shortest the three waits can be, with no jitter.
+                await vi.advanceTimersByTimeAsync(16999)
+                expect(outcome).toBe('pending')
+                // The longest they can be, with full jitter.
+                await vi.advanceTimersByTimeAsync(3500)
+                await p
+                expect(outcome).toBe('Tile request turned away (503)')
+                expect(fetch).toHaveBeenCalledTimes(4)
+                expect(createImageBitmap).not.toHaveBeenCalled()
+            })
+
+            test('a network failure that persists rejects with that failure', async () => {
+                const err = new TypeError('Failed to fetch')
+                vi.stubGlobal('fetch', vi.fn().mockRejectedValue(err))
+                const settled = expect(getTileData()).rejects.toBe(err)
+                await vi.advanceTimersByTimeAsync(21000)
+                await settled
+            })
+
+            test('a missing tile draws as absent, with no retry and no error', async () => {
+                const fetch = vi.fn().mockResolvedValue(tileResponse(false, 404, 'text/plain'))
+                vi.stubGlobal('fetch', fetch)
+                expect(await getTileData()).toBeNull()
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+            })
+
+            test('a response that is not an image draws as absent, with no retry', async () => {
+                const fetch = vi.fn().mockResolvedValue(tileResponse(true, 200, 'text/html'))
+                vi.stubGlobal('fetch', fetch)
+                expect(await getTileData()).toBeNull()
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+            })
+
+            test('a tile aborted while waiting to retry is not requested again', async () => {
+                const fetch = vi.fn().mockImplementation(async () => turnedAway())
+                vi.stubGlobal('fetch', fetch)
+                const ac = new AbortController()
+                const settled = expect(getTileData(ac.signal)).rejects.toMatchObject({
+                    name: 'AbortError',
+                })
+                await vi.advanceTimersByTimeAsync(500)
+                ac.abort()
+                await settled
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+                expect(fetch).toHaveBeenCalledWith(TILE, { signal: ac.signal })
+            })
+        })
+
         test('creates a GeoJsonLayer for vector type', () => {
             const layer = buildDeckLayer('vec-1', {
                 type: 'vector',
@@ -286,6 +379,184 @@ test.describe('DeckGLHelpers', () => {
                 url: 'https://example.com/tiles/{z}/{x}/{y}.mvt',
             })
             expect(layer.id).toBe('mvt-1')
+        })
+
+        test.describe('vector tile requests', () => {
+            const TILE = 'https://example.com/tiles/1/0/0.mvt'
+            const turnedAway = () => tileResponse(false, 503, 'text/plain')
+            const pbf = () => tileResponse(true, 200, 'application/x-protobuf')
+            const mvtLayer = (nativeOptions) =>
+                buildDeckLayer('mvt-retry', {
+                    type: 'vectortile',
+                    url: 'https://example.com/tiles/{z}/{x}/{y}.mvt',
+                    nativeOptions,
+                })
+            // What MVTLayer.getTileData hands the fetch prop for one tile.
+            const tileContext = (signal, loadOptions = {}) => ({
+                propName: 'data',
+                layer: {},
+                loadOptions: {
+                    ...loadOptions,
+                    core: { ...loadOptions.core, mimeType: 'application/x-protobuf' },
+                    mvt: { shape: 'binary' },
+                },
+                signal,
+            })
+            // Stands in for deck.gl's default fetch, requesting the tile the
+            // way loaders.gl picks its fetch: the top-level option first.
+            const spyOnDefaultFetch = () =>
+                vi
+                    .spyOn(DeckLayer.defaultProps.fetch, 'value')
+                    .mockImplementation((url, { loadOptions }) => {
+                        const option = loadOptions.fetch ?? loadOptions.core?.fetch
+                        return typeof option === 'function'
+                            ? option(url)
+                            : fetch(url, option)
+                    })
+
+            beforeEach(() => {
+                vi.useFakeTimers()
+            })
+            afterEach(() => {
+                vi.useRealTimers()
+                vi.unstubAllGlobals()
+                vi.restoreAllMocks()
+            })
+
+            test('a tile turned away once is asked for again and loaded', async () => {
+                const defaultFetch = spyOnDefaultFetch()
+                const ok = pbf()
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(turnedAway())
+                    .mockResolvedValueOnce(ok)
+                vi.stubGlobal('fetch', fetch)
+                const signal = new AbortController().signal
+                const p = mvtLayer().props.fetch(TILE, tileContext(signal))
+                await vi.advanceTimersByTimeAsync(1300)
+                expect(await p).toBe(ok)
+                expect(fetch).toHaveBeenCalledTimes(2)
+                expect(fetch).toHaveBeenLastCalledWith(TILE, { signal })
+                // deck.gl's default would swap the function out for the signal.
+                const [, context] = defaultFetch.mock.calls[0]
+                expect('signal' in context).toBe(false)
+                expect(context.loadOptions.mvt).toEqual({ shape: 'binary' })
+                expect(context.loadOptions.core.mimeType).toBe('application/x-protobuf')
+            })
+
+            // A loader that parses on the calling thread, standing in for
+            // the worker-backed MVTLoader.
+            const byteCountLoader = {
+                id: 'byte-count',
+                name: 'Byte count',
+                module: 'test',
+                version: '1',
+                extensions: ['mvt'],
+                mimeTypes: ['application/x-protobuf'],
+                binary: true,
+                options: {},
+                parse: async (arrayBuffer) => ({ bytes: arrayBuffer.byteLength }),
+            }
+            // A tile request through deck.gl's own default fetch and
+            // loaders.gl, with nothing between them stubbed.
+            const fetchThroughDeck = (signal) =>
+                mvtLayer().props.fetch(TILE, {
+                    ...tileContext(signal),
+                    layer: {
+                        context: { resourceManager: { contains: () => false } },
+                        props: { loaders: [byteCountLoader] },
+                    },
+                })
+
+            test('loaders.gl parses a tile that was turned away once', async () => {
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+                    .mockResolvedValueOnce(new Response('tile', { status: 200 }))
+                vi.stubGlobal('fetch', fetch)
+                const signal = new AbortController().signal
+                const p = fetchThroughDeck(signal)
+                await vi.advanceTimersByTimeAsync(1300)
+                expect(await p).toEqual({ bytes: 4 })
+                expect(fetch).toHaveBeenCalledTimes(2)
+                expect(fetch).toHaveBeenLastCalledWith(TILE, { signal })
+            })
+
+            test('a tile turned away every time rejects once the retries are spent', async () => {
+                const fetch = vi.fn().mockImplementation(
+                    async () => new Response('busy', { status: 503 })
+                )
+                vi.stubGlobal('fetch', fetch)
+                const settled = expect(
+                    fetchThroughDeck(new AbortController().signal)
+                ).rejects.toThrow('503')
+                await vi.advanceTimersByTimeAsync(21000)
+                await settled
+                expect(fetch).toHaveBeenCalledTimes(4)
+            })
+
+            test('a tile aborted while waiting to retry is not requested again', async () => {
+                spyOnDefaultFetch()
+                const fetch = vi.fn().mockImplementation(async () => turnedAway())
+                vi.stubGlobal('fetch', fetch)
+                const ac = new AbortController()
+                const settled = expect(
+                    mvtLayer().props.fetch(TILE, tileContext(ac.signal))
+                ).rejects.toMatchObject({ name: 'AbortError' })
+                await vi.advanceTimersByTimeAsync(500)
+                ac.abort()
+                await settled
+                await vi.advanceTimersByTimeAsync(21000)
+                expect(fetch).toHaveBeenCalledTimes(1)
+            })
+
+            test.each([
+                ['loadOptions.fetch', { fetch: { headers: { A: '1' } } }],
+                ['loadOptions.core.fetch', { core: { fetch: { headers: { A: '1' } } } }],
+            ])('headers set in %s go out on every attempt', async (_name, loadOptions) => {
+                const defaultFetch = spyOnDefaultFetch()
+                const fetch = vi.fn()
+                    .mockResolvedValueOnce(turnedAway())
+                    .mockResolvedValueOnce(pbf())
+                vi.stubGlobal('fetch', fetch)
+                const signal = new AbortController().signal
+                const p = mvtLayer().props.fetch(TILE, tileContext(signal, loadOptions))
+                await vi.advanceTimersByTimeAsync(1300)
+                await p
+                expect(fetch.mock.calls).toEqual([
+                    [TILE, { headers: { A: '1' }, signal }],
+                    [TILE, { headers: { A: '1' }, signal }],
+                ])
+                expect('fetch' in defaultFetch.mock.calls[0][1].loadOptions).toBe(false)
+            })
+
+            test("a fetch function in the loader options is left to deck.gl", async () => {
+                const defaultFetch = vi
+                    .spyOn(DeckLayer.defaultProps.fetch, 'value')
+                    .mockResolvedValue('tile')
+                const context = tileContext(new AbortController().signal, {
+                    fetch: () => {},
+                })
+                await mvtLayer().props.fetch(TILE, context)
+                expect(defaultFetch).toHaveBeenCalledTimes(1)
+                expect(defaultFetch.mock.calls[0][1]).toBe(context)
+            })
+
+            test('the TileJSON request passes through unchanged', async () => {
+                const defaultFetch = vi
+                    .spyOn(DeckLayer.defaultProps.fetch, 'value')
+                    .mockResolvedValue({ tiles: [] })
+                const context = { propName: 'data', layer: {}, loaders: [] }
+                const url = 'https://example.com/tiles.json'
+                expect(await mvtLayer().props.fetch(url, context)).toEqual({ tiles: [] })
+                expect(defaultFetch).toHaveBeenCalledTimes(1)
+                expect(defaultFetch.mock.calls[0][0]).toBe(url)
+                expect(defaultFetch.mock.calls[0][1]).toBe(context)
+                expect(context).toEqual({ propName: 'data', layer: {}, loaders: [] })
+            })
+
+            test("a fetch prop in the native options replaces the retrying one", () => {
+                const own = () => {}
+                expect(mvtLayer({ fetch: own }).props.fetch).toBe(own)
+            })
         })
 
         test('leaves the MVT worker to loaders.gl when there is no public path', () => {
@@ -529,6 +800,43 @@ test.describe('DeckGLHelpers', () => {
             expect(
                 layer.props.getFillColor({ properties: { c: '#ff0000' } })
             ).toEqual([255, 0, 0, 255])
+        })
+
+        test.describe('colorBy', () => {
+            const colorBy = {
+                mode: 'ranges',
+                property: 'frp',
+                ranges: [
+                    { min: 0, color: '#ff0000' },
+                    { min: 10, color: '#0000ff' },
+                ],
+            }
+
+            test.each([['vectortile'], ['vector']])(
+                'colours %s fills by value over legend rows and *Prop colours',
+                (type) => {
+                    const layer = rampedLayer(`colorby-${type}`, type, {
+                        colorBy,
+                        fillColorProp: 'c',
+                    })
+                    const feature = { properties: { frp: 12, co2: 400, c: '#ffffff' } }
+                    expect(layer.props.getFillColor(feature)).toEqual([0, 0, 255, 255])
+                    // The stroke is left alone without applyToStroke, legend rows included.
+                    expect(layer.props.getLineColor(feature)).toEqual([0, 255, 0, 255])
+                }
+            )
+
+            test('reads properties a geodataset tile packs into one string', () => {
+                const layer = rampedLayer('colorby-packed', 'vectortile', { colorBy })
+                const packed = { properties: { id: 1, properties: '{"frp": 3}' } }
+                expect(layer.props.getFillColor(packed)).toEqual([255, 0, 0, 255])
+            })
+
+            test('decodes vector tiles as GeoJSON, and fingerprints the setting', () => {
+                const layer = rampedLayer('colorby-binary', 'vectortile', { colorBy })
+                expect(layer.props.binary).toBe(false)
+                expect(layer.props.updateTriggers.getFillColor).toContain('#0000ff')
+            })
         })
 
         test('keeps the layer opacity when a legend supplies the colour', () => {
