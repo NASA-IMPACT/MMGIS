@@ -72,3 +72,12 @@ export function MinusIcon() {
         </Icon>
     )
 }
+
+/** Points right; a disclosure turns it to point down while open. */
+export function ChevronIcon() {
+    return (
+        <Icon viewBox="0 0 24 24">
+            <path d="M9.3 6.7L14.6 12L9.3 17.3L7.9 15.9L11.8 12L7.9 8.1L9.3 6.7Z" />
+        </Icon>
+    )
+}

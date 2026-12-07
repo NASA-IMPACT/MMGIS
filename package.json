@@ -271,5 +271,12 @@
     "webpack-dev-server": "^4.15.1",
     "webpack-manifest-plugin": "^5.0.0",
     "winston": "^3.3.4"
+  },
+  "overrides": {
+    "@luma.gl/gltf": {
+      "@loaders.gl/core": "~4.5.0",
+      "@loaders.gl/gltf": "~4.5.0",
+      "@loaders.gl/textures": "~4.5.0"
+    }
   }
 }
