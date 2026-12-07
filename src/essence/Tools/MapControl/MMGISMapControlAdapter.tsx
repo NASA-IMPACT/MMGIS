@@ -7,6 +7,7 @@ import type { ActionIcon, BasemapGroup, BasemapStyle } from './lib'
 import { ShareMenu, resolveIncludeLegend } from '../_shared/share'
 import { resolveAction } from '../_shared/actions/resolveAction'
 import { resolveIconClass } from '../_shared/content/iconClass'
+import { resolveMissionAssetUrl } from '../_shared/content/uploadKey'
 import { useMMGISToolVars } from '../_shared/adapters/useMMGISToolVars'
 import { useMMGISHandlerReady } from '../_shared/adapters/useMMGISHandlerReady'
 import { mmgisGetMissionPath } from '../_shared/adapters/mmgisAPI'
@@ -180,6 +181,17 @@ export function MMGISMapControlAdapter() {
     }, [])
     useMMGISHandlerReady('map:getBasemapStyles', fetchBasemaps)
 
+    // Thumbnails are stored like other uploads, often mission-relative.
+    const resolvedBasemapStyles = useMemo(
+        () =>
+            basemapStyles.map((s) =>
+                s.thumbnail
+                    ? { ...s, thumbnail: resolveMissionAssetUrl(s.thumbnail, missionPath) }
+                    : s
+            ),
+        [basemapStyles, missionPath]
+    )
+
     const onSelectBasemap = useCallback((style: BasemapStyle) => {
         setActiveBasemap(style)
         selectBasemap(style)
@@ -194,7 +206,7 @@ export function MMGISMapControlAdapter() {
 
     return (
         <MapControlBar
-            basemapStyles={showBasemapSwitcher ? basemapStyles : []}
+            basemapStyles={showBasemapSwitcher ? resolvedBasemapStyles : []}
             activeBasemap={showBasemapSwitcher ? activeBasemap : null}
             onSelectBasemap={showBasemapSwitcher ? onSelectBasemap : undefined}
             basemapGroups={showBasemapSwitcher ? basemapGroups : []}

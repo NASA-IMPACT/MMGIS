@@ -1,6 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import type { BasemapGroup, BasemapGroupState, BasemapStyle } from '../../types'
-import { basemapGradient } from '../../utils/basemap'
 import {
     isGroupOn,
     selectedChildIds,
@@ -52,10 +51,19 @@ export function BasemapPanel({
                         onClick={() => onSelect(entry)}
                     >
                         <span className="blocks-basemap-panel__label">{entry.name}</span>
-                        <span
-                            className={`blocks-basemap-panel__thumb${isActive ? ' blocks-basemap-panel__thumb--active' : ''}`}
-                            style={{ background: basemapGradient(entry.name) }}
-                        />
+                        {entry.thumbnail && (
+                            // Keyed by URL, so a corrected URL gets a fresh,
+                            // visible element after a failed one hid itself.
+                            <img
+                                key={entry.thumbnail}
+                                className="blocks-basemap-panel__thumb"
+                                src={entry.thumbnail}
+                                alt=""
+                                onError={(e) => {
+                                    e.currentTarget.hidden = true
+                                }}
+                            />
+                        )}
                     </button>
                 )
             })}

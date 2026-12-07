@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { act } from 'react'
 import { describe, test, expect, afterEach } from 'vitest'
 import { MapControlBar } from '../lib/geo/MapControlBar/MapControlBar'
 import type { ActionIcon, BasemapGroup } from '../lib/types'
@@ -518,6 +518,40 @@ describe('MapControlBar basemap groups', () => {
         await click(groupSwitch('Borders'))
 
         expect(toggled).toEqual([['Borders/States', true]])
+
+        await unmount()
+    })
+})
+
+describe('MapControlBar basemap thumbnails', () => {
+    const thumbs = () =>
+        Array.from(document.body.querySelectorAll<HTMLImageElement>('.blocks-basemap-panel__thumb'))
+
+    test('shows a style its thumbnail and draws nothing for a style without one', async () => {
+        const { container, unmount } = await mount(
+            <MapControlBar
+                basemapStyles={[{ name: 'Light', thumbnail: 'Missions/M/Basemaps/light.png' }, { name: 'Dark' }]}
+            />,
+        )
+        await openBasemapPopover(container)
+
+        const rows = basemapPanel()!.querySelectorAll('.blocks-basemap-panel__row')
+        expect(rows[0].querySelector('img')!.getAttribute('src')).toBe('Missions/M/Basemaps/light.png')
+        expect(rows[1].querySelector('.blocks-basemap-panel__thumb')).toBeNull()
+
+        await unmount()
+    })
+
+    test('drops a thumbnail that fails to load', async () => {
+        const { container, unmount } = await mount(
+            <MapControlBar basemapStyles={[{ name: 'Light', thumbnail: 'missing.png' }]} />,
+        )
+        await openBasemapPopover(container)
+        await act(async () => {
+            thumbs()[0].dispatchEvent(new Event('error'))
+        })
+
+        expect(thumbs()[0].hidden).toBe(true)
 
         await unmount()
     })

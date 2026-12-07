@@ -47,8 +47,9 @@ import {
     LeafletAdapter,
     DeckGLAdapter,
 } from '../MapEngines/index'
-import { resolveInitialBasemap } from './basemapStyles'
+import { basemapGroupsConfig, resolveInitialBasemap } from './basemapStyles'
 import {
+    basemapGroupLayerIds,
     basemapGroupStates,
     basemapLayersToHide,
     findBasemapGroup,
@@ -80,7 +81,7 @@ const IMAGE_DEFAULT_COLOR_RAMP = 'binary'
 let _providerCleanups = []
 
 let _basemap = { styles: [], activeIndex: 0 }
-// The basemap's toggle groups, read from msv.basemap.groups.
+// The active basemap's toggle groups (see basemapGroupsConfig).
 let _basemapGroups = []
 
 /** Whether the engine can show, hide and look up basemap style layers. */
@@ -202,7 +203,9 @@ let Map_ = {
             engineType,
             L_.FUTURES.basemap
         )
-        _basemapGroups = parseBasemapGroups(L_.configData.msv.basemap?.groups)
+        _basemapGroups = parseBasemapGroups(
+            basemapGroupsConfig(_basemap.styles[_basemap.activeIndex], L_.configData.msv.basemap)
+        )
 
         const initOptions = {
             containerId: 'map',
@@ -381,15 +384,37 @@ let Map_ = {
                         return false
                     }
                     const selectedStyle = _basemap.styles[index]
+                    const groupsBefore = basemapGroupsConfig(
+                        _basemap.styles[_basemap.activeIndex],
+                        L_.configData.msv.basemap
+                    )
                     if (!Map_.engine || typeof Map_.engine.setBasemapStyle !== 'function') {
                         console.warn('[map:setBasemap] The active engine does not support basemap switching')
                         return false
                     }
-                    if (Map_.engine.setBasemapStyle(selectedStyle.style) === false) {
+                    // A style's own token wins over the mission-wide one.
+                    const accessToken =
+                        selectedStyle.accessToken || L_.configData.msv.basemap?.accessToken
+                    if (Map_.engine.setBasemapStyle(selectedStyle.style, accessToken) === false) {
                         console.warn(`[map:setBasemap] Engine could not apply style: "${styleName}"`)
                         return false
                     }
                     _basemap.activeIndex = index
+                    const groupsAfter = basemapGroupsConfig(selectedStyle, L_.configData.msv.basemap)
+                    if (groupsAfter !== groupsBefore) {
+                        const outgoingIds = basemapGroupLayerIds(_basemapGroups)
+                        _basemapGroups = parseBasemapGroups(groupsAfter)
+                        // A layer switched off through the outgoing groups may
+                        // have no checkbox on this basemap, so it is turned
+                        // back on rather than left hidden for good.
+                        if (engineTogglesBasemapLayers() && outgoingIds.length > 0) {
+                            Map_.engine.setBasemapLayersVisible(outgoingIds, true)
+                        }
+                        hideUnlistedBasemapLayers()
+                        window.mmgisAPI.emit('map:basemapGroupsChanged', {
+                            groups: currentBasemapGroups(),
+                        })
+                    }
                     return true
                 }),
                 window.mmgisAPI.provide('map:getBasemap', () =>
