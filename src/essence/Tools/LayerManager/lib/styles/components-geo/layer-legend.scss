@@ -1,12 +1,18 @@
 /* Individual Legend Card */
 
-/* Left inset that aligns body/legend content under the title,
-   past the checkbox (16px) and its gap (12px). */
-$legend-content-indent: 28px;
+/* The row's leading controls read as one cluster: the drag handle, the status
+   slot, then the checkbox. The handle's dots leave about 8px clear inside the
+   right of their box, so the slot sits flush against it and the space you see
+   either side of a status icon comes out even. */
+$legend-handle-gap: 0px;
+$legend-status-gap: 8px;
 
-/* Gap between the drag handle and the checkbox. Tighter than the header's own
-   gap, since the two read as one cluster at the row's start. */
-$legend-handle-gap: 8px;
+/* Width of the status slot: its icon's. */
+$legend-status-slot: 16px;
+
+/* Left inset that aligns body/legend content under the title, past the status
+   slot and its gap, then the checkbox (16px) and its gap (12px). */
+$legend-content-indent: $legend-status-slot + $legend-status-gap + 28px;
 
 /* The card's surface while its controls are showing. The action strip paints
    itself the same color to hide the title underneath it. */
@@ -98,19 +104,8 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         }
     }
 
-    /* The title's slot in the header row: the name, then any status right
-       after it, so the status stays clear of the action strip at the far
-       end. */
-    &__title-group {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: var(--theme-spacing-1, 0.5rem);
-    }
-
     &__title {
-        flex: 0 1 auto;
+        flex: 1;
         min-width: 0;
         font-size: var(--theme-font-size-2xs, 0.88rem);
         /* One grade above body text. Computed because the theme defines no
@@ -251,19 +246,23 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
         background: var(--theme-color-warning-lighter, #faf3d1);
     }
 
-    /* Hidden from sight and from assistive tech for a moment after it
-       mounts, so requests that settle quickly are neither shown nor
-       announced. */
-    &__loading {
+    /* Where a row says how its layer stands, ahead of the checkbox. Its width
+       is held whether or not it shows anything, so nothing in the row moves
+       as a status comes and goes. */
+    &__status-slot {
         position: relative;
         flex: 0 0 auto;
         display: flex;
-        opacity: 0;
-        visibility: hidden;
-        animation: blocks-layer-legend-loading-in 0s linear 300ms forwards;
+        align-items: center;
+        justify-content: center;
+        width: $legend-status-slot;
+        height: 22px;
+
+        /* Closes the header's gap down to the tighter status gap. */
+        margin-right: calc(#{$legend-status-gap} - var(--theme-spacing-105, 0.75rem));
     }
 
-    /* A ring with one tinted arc. */
+    /* The spinner: a ring with one tinted arc. */
     &__loading-ring {
         box-sizing: border-box;
         width: 12px;
@@ -636,13 +635,6 @@ $legend-hover-surface: var(--theme-color-base-lightest, #f1f3f6);
     a:focus-visible {
         outline: 2px solid var(--theme-color-primary);
         outline-offset: 2px;
-    }
-}
-
-@keyframes blocks-layer-legend-loading-in {
-    to {
-        opacity: 1;
-        visibility: visible;
     }
 }
 

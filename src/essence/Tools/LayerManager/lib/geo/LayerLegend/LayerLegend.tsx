@@ -14,7 +14,10 @@ import { ColorRampPicker } from '../ColorRampPicker/ColorRampPicker'
 import { FloatingPopover } from '../../FloatingPopover'
 import { PopoverMenu, type PopoverMenuItem } from '../PopoverMenu'
 import { DataCoverageWarning } from '../DataCoverageWarning/DataCoverageWarning'
-import { LayerLoadingIndicator } from '../LayerLoadingIndicator/LayerLoadingIndicator'
+import {
+    LayerLoadingIndicator,
+    useRevealedLoading,
+} from '../LayerLoadingIndicator/LayerLoadingIndicator'
 import type { Layer } from '../../types'
 import { formatRun, runAge, formatLead } from '../../utils/forecast'
 
@@ -148,6 +151,9 @@ export function LayerLegend({
     // A layer that is switched off draws nothing either way, so missing data
     // is only flagged while the layer is on.
     const showsCoverageWarning = isVisible && outOfDataRange === true
+
+    // A switched-off layer draws nothing, so it shows no load either.
+    const showsLoading = useRevealedLoading(isVisible && loading === true)
 
     useEffect(() => {
         setIsVisible(visible)
@@ -345,6 +351,16 @@ export function LayerLegend({
                         <span className="blocks-layer-legend__icon blocks-layer-legend__icon--drag-handle" />
                     </button>
                 )}
+                {/* Always present, so the switch and the name stay put as the
+                    spinner comes and goes. */}
+                <span className="blocks-layer-legend__status-slot">
+                    {/* A live region that is there before it has anything to
+                        say, which is what gets its text announced. */}
+                    <span className="blocks-layer-legend__loading-text" role="status">
+                        {showsLoading ? `${title} is loading` : ''}
+                    </span>
+                    {showsLoading && <LayerLoadingIndicator />}
+                </span>
                 <div className="blocks-layer-legend__checkbox-wrapper">
                     <input
                         type="checkbox"
@@ -353,13 +369,8 @@ export function LayerLegend({
                         onChange={handleVisibilityToggle}
                     />
                 </div>
-                <span className="blocks-layer-legend__title-group">
-                    <span className="blocks-layer-legend__title" title={title}>
-                        {title}
-                    </span>
-                    {isVisible && loading === true && (
-                        <LayerLoadingIndicator layerTitle={title} />
-                    )}
+                <span className="blocks-layer-legend__title" title={title}>
+                    {title}
                 </span>
                 <div className="blocks-layer-legend__actions">
                     <button
