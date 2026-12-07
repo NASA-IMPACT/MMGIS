@@ -270,16 +270,21 @@ const TERRA_DRAW_BOTTOM_LAYER_ID = `${TERRA_DRAW_PREFIX}-polygon`
 
 const isTerraDrawLayer = (id: string): boolean => id.startsWith(`${TERRA_DRAW_PREFIX}-`)
 
+/** Source layers that hold administrative borders, by vector tile schema. */
+const BORDER_SOURCE_LAYERS = new Set([
+    'boundary', // OpenMapTiles (OpenFreeMap)
+    'boundaries', // Carto
+    'admin', // Mapbox Streets
+])
+
 /**
- * True for a style's administrative border lines: a `line` layer drawn from
- * the `boundary` source layer of the OpenMapTiles schema (OpenFreeMap, Carto)
- * or the `admin` one of Mapbox Streets, or one whose id names a border or
- * boundary, as hand-authored styles tend to.
+ * True for a style's administrative border lines: a `line` layer on a
+ * {@link BORDER_SOURCE_LAYERS} source layer, or one whose id names a border
+ * or boundary, as hand-authored styles tend to.
  */
 const isBorderLayer = (layer: BasemapStyleLayer): boolean =>
     layer.type === 'line' &&
-    (layer['source-layer'] === 'boundary' ||
-        layer['source-layer'] === 'admin' ||
+    (BORDER_SOURCE_LAYERS.has(layer['source-layer'] ?? '') ||
         /border|boundar/i.test(layer.id))
 
 /**
@@ -2415,7 +2420,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
 
     /** Send one pane's layer set to whichever surface that pane renders through. */
     private _setPaneLayers(pane: SideBySidePane, layers: Layer[]): void {
-        if (pane.overlay) pane.overlay.setProps({ layers: this._anchorBelowLabels(layers, pane.map) })
+        if (pane.overlay) pane.overlay.setProps({ layers: this._anchorBelowBordersAndLabels(layers, pane.map) })
         else pane.deck?.setProps({ layers } as any)
     }
 
@@ -2652,7 +2657,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
                   )
                   .map((layer) => layer.clone({}) as Layer)
         if (this._isOverlayMode) {
-            this._overlay?.setProps({ layers: this._anchorBelowLabels(layers, this._basemap) })
+            this._overlay?.setProps({ layers: this._anchorBelowBordersAndLabels(layers, this._basemap) })
         } else {
             this._deckSetProps({ layers })
         }
@@ -2713,16 +2718,16 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
     /**
      * Return a clone of every deck layer placed beneath the basemap's borders
      * and labels: the `middle` slot of a style built on Mapbox Standard,
-     * otherwise a `beforeId` on the lowest of them. With none to anchor on, a running
-     * terra-draw session anchors on its own bottom-most layer instead, since
-     * the interleaved overlay lifts unanchored layers back to the top of the
-     * style on every `styledata` and would bury the drawing.
+     * otherwise a `beforeId` on the lowest of them. With none to anchor on,
+     * a running terra-draw session anchors on its own bottom-most layer
+     * instead, since the interleaved overlay lifts unanchored layers back to
+     * the top of the style on every `styledata` and would bury the drawing.
      *
      * A map whose style has not finished loading (a freshly built side-by-side
      * pane, for one) throws from `getStyle()`. Its layers go out unanchored
      * rather than not at all; the map's `style.load` re-sends them anchored.
      */
-    private _anchorBelowLabels(layers: Layer[], map: BasemapInstance | null): Layer[] {
+    private _anchorBelowBordersAndLabels(layers: Layer[], map: BasemapInstance | null): Layer[] {
         let style: BasemapStyle | undefined
         try {
             style = map?.getStyle?.()

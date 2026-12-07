@@ -748,7 +748,7 @@ test.describe('DeckGLAdapter', () => {
 
         test('border lines are lifted above the ground, beneath the labels, and the data goes beneath them', () => {
             const adapter = makeOverlayDrawingAdapter()
-            // OpenFreeMap Liberty's shape: borders between the roads and the names.
+            // Carto's shape: borders low in the style, under the roads.
             withLabelledStyle(adapter, [
                 { id: 'water', type: 'fill' },
                 { id: 'boundary_3', type: 'line', 'source-layer': 'boundary' },
@@ -776,6 +776,40 @@ test.describe('DeckGLAdapter', () => {
             adapter.addLayer(makeLayer('raster'))
             expect(styleOrder(adapter)).toEqual(['water', 'boundary_country'])
             expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['boundary_country'])
+        })
+
+        test("Carto's boundaries source layer holds borders, whatever their ids", () => {
+            const adapter = makeOverlayDrawingAdapter()
+            withLabelledStyle(adapter, [
+                { id: 'admin_country', type: 'line', 'source-layer': 'boundaries' },
+                { id: 'water', type: 'fill' },
+            ])
+            adapter.addLayer(makeLayer('raster'))
+            expect(styleOrder(adapter)).toEqual(['water', 'admin_country'])
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['admin_country'])
+        })
+
+        test("borders are lifted beneath terra-draw's layers while a shape is drawn", () => {
+            const adapter = makeOverlayDrawingAdapter()
+            withLabelledStyle(adapter, [
+                { id: 'boundary_3', type: 'line', 'source-layer': 'boundary' },
+                { id: 'road', type: 'line' },
+            ])
+            adapter.enableDrawing('polygon')
+            expect(adapter._basemap.moveLayer.mock.calls).toEqual([['boundary_3', 'td-polygon']])
+            adapter.addLayer(makeLayer('raster'))
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['boundary_3'])
+        })
+
+        test('a fill whose id names a border is ground, not a border', () => {
+            const adapter = makeOverlayDrawingAdapter()
+            withLabelledStyle(adapter, [
+                { id: 'water', type: 'fill' },
+                { id: 'border_fill', type: 'fill' },
+            ])
+            adapter.addLayer(makeLayer('raster'))
+            expect(adapter._basemap.moveLayer).not.toHaveBeenCalled()
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual([undefined])
         })
 
         test('a fill on the boundary source layer is ground, not a border', () => {
