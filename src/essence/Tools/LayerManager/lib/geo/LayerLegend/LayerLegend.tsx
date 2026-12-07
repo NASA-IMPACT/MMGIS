@@ -14,10 +14,7 @@ import { ColorRampPicker } from '../ColorRampPicker/ColorRampPicker'
 import { FloatingPopover } from '../../FloatingPopover'
 import { PopoverMenu, type PopoverMenuItem } from '../PopoverMenu'
 import { DataCoverageWarning } from '../DataCoverageWarning/DataCoverageWarning'
-import {
-    LayerLoadingIndicator,
-    useRevealedLoading,
-} from '../LayerLoadingIndicator/LayerLoadingIndicator'
+import { LayerLoadingIndicator } from '../LayerLoadingIndicator/LayerLoadingIndicator'
 import type { Layer } from '../../types'
 import { formatRun, runAge, formatLead } from '../../utils/forecast'
 
@@ -153,7 +150,7 @@ export function LayerLegend({
     const showsCoverageWarning = isVisible && outOfDataRange === true
 
     // A switched-off layer draws nothing, so it shows no load either.
-    const showsLoading = useRevealedLoading(isVisible && loading === true)
+    const showsLoading = isVisible && loading === true
 
     useEffect(() => {
         setIsVisible(visible)

@@ -126,12 +126,6 @@ const settle = () =>
         await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
-// Waits out the moment a row holds back its spinner.
-const reveal = () =>
-    act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 320))
-    })
-
 const emit = (event: string, payload?: unknown) =>
     act(async () => {
         ;(window as any).mmgisAPI.emit(event, payload)
@@ -208,7 +202,6 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         expect(spinning()).toEqual([])
 
         await announceLoading(SPARSE, true)
-        await reveal()
         expect(spinning()).toEqual([SPARSE])
 
         await announceLoading(SPARSE, false)
@@ -218,7 +211,6 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
     test('marks the layers already loading when it mounts', async () => {
         loadingAnswer = { [CONTINUOUS]: true }
         await mountAdapter()
-        await reveal()
         expect(spinning()).toEqual([CONTINUOUS])
 
         await announceLoading(CONTINUOUS, false)
@@ -234,7 +226,6 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
 
         release()
         await settle()
-        await reveal()
         expect(spinning()).toEqual([CONTINUOUS])
     })
 
@@ -251,7 +242,6 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         gate = null
         release()
         await settle()
-        await reveal()
         expect(spinning()).toEqual([SPARSE])
     })
 
@@ -265,7 +255,6 @@ describe('MMGISLayerManagerAdapter layer loading', () => {
         visible = { [SPARSE]: true, [CONTINUOUS]: true }
         await emit('layer:visibilityChange', { layerName: SPARSE, visible: true })
         await settle()
-        await reveal()
         expect(spinning()).toEqual([SPARSE])
     })
 
