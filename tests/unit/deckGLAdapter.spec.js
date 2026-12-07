@@ -717,7 +717,7 @@ test.describe('DeckGLAdapter', () => {
             expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['waterway_label'])
         })
 
-        test('a line the style draws above its labels is sunk beneath them', () => {
+        test('a border line the style draws above its labels is sunk beneath them, and the data beneath it', () => {
             const adapter = makeOverlayDrawingAdapter()
             // A Mapbox Studio style with a border line placed last, over the names.
             withLabelledStyle(adapter, [
@@ -737,13 +737,56 @@ test.describe('DeckGLAdapter', () => {
                 'state-label',
                 'country-label',
             ])
-            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['settlement-label'])
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['Country Border'])
 
-            // The next sync finds the labels on top and moves nothing.
+            // The next sync finds the border and labels on top and moves nothing.
             const moves = adapter._basemap.moveLayer.mock.calls.length
             adapter.addLayer(makeLayer('vector'))
             expect(adapter._basemap.moveLayer.mock.calls.length).toBe(moves)
             expect(styleOrder(adapter).slice(-3)).toEqual(['settlement-label', 'state-label', 'country-label'])
+        })
+
+        test('border lines are lifted above the ground, beneath the labels, and the data goes beneath them', () => {
+            const adapter = makeOverlayDrawingAdapter()
+            // OpenFreeMap Liberty's shape: borders between the roads and the names.
+            withLabelledStyle(adapter, [
+                { id: 'water', type: 'fill' },
+                { id: 'boundary_3', type: 'line', 'source-layer': 'boundary' },
+                { id: 'road_motorway', type: 'line', 'source-layer': 'transportation' },
+                { id: 'admin-0-boundary', type: 'line', 'source-layer': 'admin' },
+                { id: 'place_city', type: 'symbol', layout: TEXT },
+            ])
+            adapter.addLayer(makeLayer('raster'))
+            expect(styleOrder(adapter)).toEqual([
+                'water',
+                'road_motorway',
+                'boundary_3',
+                'admin-0-boundary',
+                'place_city',
+            ])
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['boundary_3'])
+        })
+
+        test('a style with borders but no labels anchors the data beneath its borders', () => {
+            const adapter = makeOverlayDrawingAdapter()
+            withLabelledStyle(adapter, [
+                { id: 'boundary_country', type: 'line', 'source-layer': 'boundary' },
+                { id: 'water', type: 'fill' },
+            ])
+            adapter.addLayer(makeLayer('raster'))
+            expect(styleOrder(adapter)).toEqual(['water', 'boundary_country'])
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual(['boundary_country'])
+        })
+
+        test('a fill on the boundary source layer is ground, not a border', () => {
+            const adapter = makeOverlayDrawingAdapter()
+            withLabelledStyle(adapter, [
+                { id: 'water', type: 'fill' },
+                { id: 'admin_areas', type: 'fill', 'source-layer': 'boundary' },
+            ])
+            adapter.addLayer(makeLayer('raster'))
+            expect(adapter._basemap.moveLayer).not.toHaveBeenCalled()
+            expect(lastSyncedLayers(adapter).map((l) => l.beforeId)).toEqual([undefined])
         })
 
         test('an icon-only symbol layer is ground, not a label', () => {

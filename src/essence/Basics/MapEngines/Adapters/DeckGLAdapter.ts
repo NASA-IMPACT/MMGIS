@@ -95,6 +95,7 @@ import {
 interface BasemapStyleLayer {
     id: string
     type: string
+    'source-layer'?: string
     layout?: Record<string, unknown>
 }
 
@@ -268,6 +269,18 @@ const TERRA_DRAW_PREFIX = 'td'
 const TERRA_DRAW_BOTTOM_LAYER_ID = `${TERRA_DRAW_PREFIX}-polygon`
 
 const isTerraDrawLayer = (id: string): boolean => id.startsWith(`${TERRA_DRAW_PREFIX}-`)
+
+/**
+ * True for a style's administrative border lines: a `line` layer drawn from
+ * the `boundary` source layer of the OpenMapTiles schema (OpenFreeMap, Carto)
+ * or the `admin` one of Mapbox Streets, or one whose id names a border or
+ * boundary, as hand-authored styles tend to.
+ */
+const isBorderLayer = (layer: BasemapStyleLayer): boolean =>
+    layer.type === 'line' &&
+    (layer['source-layer'] === 'boundary' ||
+        layer['source-layer'] === 'admin' ||
+        /border|boundar/i.test(layer.id))
 
 /**
  * Sort rank for a layer that was never given an explicit z-index.
@@ -2663,37 +2676,44 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
     private _panesLoading = new WeakSet<BasemapInstance>()
 
     /**
-     * Labels are always on top. Every text label of the style (a `symbol`
-     * layer with a `text-field`) is moved above the rest of it, in the
-     * style's own order, so the data can sit just beneath the lowest one
-     * whatever order the style was authored in. A terra-draw session keeps
-     * its layers above the labels. Returns the label ids in draw order:
-     * empty while a swap is in flight or when the style has none.
+     * Borders and labels are always on top. Every border line of the style
+     * (see {@link isBorderLayer}) and, above those, every text label (a
+     * `symbol` layer with a `text-field`) is moved above the rest of it, each
+     * group in the style's own order, so the data can sit just beneath the
+     * lowest one whatever order the style was authored in. A terra-draw
+     * session keeps its layers above them. Returns the lifted ids in draw
+     * order: empty while a swap is in flight or when the style has neither.
      */
-    private _liftLabels(map: BasemapInstance | null, style: BasemapStyle | undefined): string[] {
+    private _liftBordersAndLabels(
+        map: BasemapInstance | null,
+        style: BasemapStyle | undefined
+    ): string[] {
         if (!map || this._styleSwapping) return []
         const layers = (style?.layers ?? []).filter((layer) => !isTerraDrawLayer(layer.id))
-        const labels = layers
-            .filter((layer) => layer.type === 'symbol' && layer.layout?.['text-field'] != null)
-            .map((layer) => layer.id)
-        if (labels.length === 0) return []
+        const lifted = [
+            ...layers.filter(isBorderLayer),
+            ...layers.filter(
+                (layer) => layer.type === 'symbol' && layer.layout?.['text-field'] != null
+            ),
+        ].map((layer) => layer.id)
+        if (lifted.length === 0) return []
         const onTop = layers
-            .slice(-labels.length)
-            .every((layer, i) => layer.id === labels[i])
+            .slice(-lifted.length)
+            .every((layer, i) => layer.id === lifted[i])
         if (!onTop && typeof map.moveLayer === 'function') {
             const under =
                 this._drawingShape && map.getLayer(TERRA_DRAW_BOTTOM_LAYER_ID)
                     ? TERRA_DRAW_BOTTOM_LAYER_ID
                     : undefined
-            for (const id of labels) if (map.getLayer(id)) map.moveLayer(id, under)
+            for (const id of lifted) if (map.getLayer(id)) map.moveLayer(id, under)
         }
-        return labels.filter((id) => map.getLayer(id))
+        return lifted.filter((id) => map.getLayer(id))
     }
 
     /**
-     * Return a clone of every deck layer placed beneath the basemap's labels:
-     * the `middle` slot of a style built on Mapbox Standard, otherwise a
-     * `beforeId` on the lowest label. With no label to anchor on, a running
+     * Return a clone of every deck layer placed beneath the basemap's borders
+     * and labels: the `middle` slot of a style built on Mapbox Standard,
+     * otherwise a `beforeId` on the lowest of them. With none to anchor on, a running
      * terra-draw session anchors on its own bottom-most layer instead, since
      * the interleaved overlay lifts unanchored layers back to the top of the
      * style on every `styledata` and would bury the drawing.
@@ -2713,7 +2733,7 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
             return layers.map((layer) => layer.clone({ slot: 'middle' } as any))
         }
         const anchor =
-            this._liftLabels(map, style)[0] ??
+            this._liftBordersAndLabels(map, style)[0] ??
             (this._drawingShape && map?.getLayer(TERRA_DRAW_BOTTOM_LAYER_ID)
                 ? TERRA_DRAW_BOTTOM_LAYER_ID
                 : null)
