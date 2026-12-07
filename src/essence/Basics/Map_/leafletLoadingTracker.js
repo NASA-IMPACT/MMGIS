@@ -8,36 +8,43 @@
  * will never land. A dropped tile has left the document, which is checked
  * each time the map comes to rest and when the layer leaves it.
  *
- * A tile can start loading again before it lands, as when an in-place
- * refresh swaps it twice, so each tile counts its own starts.
+ * An in-place refresh swaps a loaded tile's image, with its events marked
+ * as a swap. A tile can have several swaps under way, as when a time step
+ * follows another before it lands, so swaps are counted per tile and apart
+ * from Leaflet's own events, which a swap's image landing fires as well.
  *
  * @param {L.GridLayer} layer - A tile or vector-grid layer.
  * @param {L.Map} map - The map the layer is shown on.
  * @param {() => () => void} trackRequest - Starts a request, returns its end.
  */
 export function trackLeafletLoading(layer, map, trackRequest) {
-    // Tile element -> loads started and not yet ended.
-    const unfinished = new Map()
+    // Tiles Leaflet is loading.
+    const loading = new Set()
+    // Tile element -> swaps started and not yet ended.
+    const swaps = new Map()
     let done = null
     const settle = () => {
-        for (const tile of unfinished.keys())
-            if (!tile.isConnected) unfinished.delete(tile)
-        if (unfinished.size > 0) return
+        for (const tile of loading) if (!tile.isConnected) loading.delete(tile)
+        for (const tile of swaps.keys())
+            if (!tile.isConnected) swaps.delete(tile)
+        if (loading.size > 0 || swaps.size > 0) return
         done?.()
         done = null
     }
-    layer.on('tileloadstart', ({ tile }) => {
-        unfinished.set(tile, (unfinished.get(tile) ?? 0) + 1)
+    layer.on('tileloadstart', ({ tile, swap }) => {
+        if (swap) swaps.set(tile, (swaps.get(tile) ?? 0) + 1)
+        else loading.add(tile)
         done ??= trackRequest()
     })
-    layer.on('tileload tileerror', ({ tile }) => {
-        const left = (unfinished.get(tile) ?? 1) - 1
-        if (left > 0) unfinished.set(tile, left)
-        else unfinished.delete(tile)
+    layer.on('tileload tileerror', ({ tile, swap }) => {
+        if (!swap) loading.delete(tile)
+        else if (swaps.get(tile) > 1) swaps.set(tile, swaps.get(tile) - 1)
+        else swaps.delete(tile)
         settle()
     })
     layer.on('tileunload', ({ tile }) => {
-        unfinished.delete(tile)
+        loading.delete(tile)
+        swaps.delete(tile)
         settle()
     })
     layer.on('add', () => map.on('moveend', settle))

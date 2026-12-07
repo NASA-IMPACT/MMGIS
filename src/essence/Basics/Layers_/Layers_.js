@@ -73,6 +73,9 @@ const layerRequests = {}
 // between one set of tiles ending and the next starting, such as a zoom's
 // dropped and new tiles, is not the layer going idle.
 const LOADING_IDLE_GRACE_MS = 100
+// Set while resetConfig rebuilds L_.layers.on, which then does not say which
+// layers are on. Loading is announced from the restored state afterwards.
+let layersOnRebuilding = false
 
 // Resolved at call time so an open-ended "now" is fresh on every ask.
 // `interval` is the layer's parsed `time.interval` (a Duration), or null
@@ -2763,6 +2766,7 @@ const L_ = {
     // than removes it may still finish its requests. 'layers:loadingChanged'
     // is broadcast when that changes.
     _announceLayerLoading: function (name) {
+        if (layersOnRebuilding) return
         const loading =
             layerRequests[name] != null && L_.layers.on[name] === true
         if (loading === (L_.layers.loading[name] === true)) return
@@ -4360,6 +4364,7 @@ const L_ = {
         const previousOrder = L_._layersOrdered
 
         // Reset for now
+        layersOnRebuilding = true
         L_.layers.on = {}
 
         // Reset as these are appended to by parseConfig
@@ -4374,10 +4379,18 @@ const L_ = {
         // engine holds survive a reset untouched.
         L_.layers.dataCoverage = {}
 
-        await L_.parseConfig(data)
-
-        // Set back
-        L_.layers.on = { ...L_.layers.on, ...toggledArray }
+        try {
+            await L_.parseConfig(data)
+        } finally {
+            // Set back
+            L_.layers.on = { ...L_.layers.on, ...toggledArray }
+            layersOnRebuilding = false
+            const names = new Set([
+                ...Object.keys(layerRequests),
+                ...Object.keys(L_.layers.loading),
+            ])
+            names.forEach((name) => L_._announceLayerLoading(name))
+        }
 
         // parseConfig rebuilt the order from the config. Layers that survived
         // keep their relative order from before; new ones take their config slot.

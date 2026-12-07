@@ -201,6 +201,36 @@ describe('reloading the mission configuration', () => {
         vi.advanceTimersByTime(GRACE)
         expect(changes()).toEqual([LOADING, IDLE])
     })
+
+    // Which layers are on is rebuilt while the configuration is read, which
+    // takes requests of its own.
+    test('says nothing while it reads, and then where each layer stands', async () => {
+        let finish
+        L_.parseConfig = vi.fn(
+            () => new Promise((resolve) => (finish = resolve))
+        )
+        const first = track(ALPHA)
+        const reset = L_.resetConfig({})
+
+        const second = track(ALPHA)
+        track(BRAVO)
+        first()
+        vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING])
+
+        finish()
+        await reset
+        expect(L_.layers.on).toEqual({ [ALPHA]: true, [BRAVO]: true })
+        expect(L_.layers.loading).toEqual({ [ALPHA]: true, [BRAVO]: true })
+        expect(changes()).toEqual([
+            LOADING,
+            { layerName: BRAVO, loading: true },
+        ])
+
+        second()
+        vi.advanceTimersByTime(GRACE)
+        expect(changes().at(-1)).toEqual(IDLE)
+    })
 })
 
 // deck.gl's own tile bookkeeping around a raster layer built the way Map_
@@ -446,13 +476,18 @@ describe('trackLeafletLoading', () => {
         expect(changes()).toEqual([LOADING, IDLE])
 
         // Two steps before the first lands: loading until the second does.
+        // In a browser, the image put in place fires the tile's own load
+        // event too, which jsdom leaves to the test.
+        const shown = [...new Set(tiles.splice(0))]
         emitted.length = 0
         swaps.length = 0
         layer.refresh(null, false, { time: 'c' })
         const firstStep = swaps.splice(0)
         layer.refresh(null, false, { time: 'd' })
         firstStep.forEach((image) => image.onload())
-        vi.advanceTimersByTime(50 + GRACE)
+        vi.advanceTimersByTime(50)
+        shown.forEach((tile) => tile.dispatchEvent(new Event('load')))
+        vi.advanceTimersByTime(GRACE)
         expect(changes()).toEqual([LOADING])
 
         swaps.forEach((image) => image.onload())
