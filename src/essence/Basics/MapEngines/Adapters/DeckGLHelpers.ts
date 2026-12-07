@@ -264,6 +264,15 @@ function tracked<T>(
     return (async () => request())().finally(settle)
 }
 
+/**
+ * Counts one request for a layer as in flight for TILE_REQUEST_DEBOUNCE_MS,
+ * the wait before deck.gl asks for a shown layer's tiles, so the layer reads
+ * as loading from the moment it is shown.
+ */
+export function holdThroughRequestWait(trackRequest?: TrackRequest): void {
+    if (trackRequest) setTimeout(trackRequest(), TILE_REQUEST_DEBOUNCE_MS)
+}
+
 type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
 
 type MvtLoadOptions = {
@@ -633,6 +642,9 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 opacity: o.opacity ?? 1,
                 // A tile raised to an elevation has height of its own.
                 ...(Number.isFinite(tileElevation) ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
+                // Kept on the layer for the adapter, which holds it through
+                // the request wait when it shows the layer.
+                trackRequest: o.trackRequest,
                 getTileData: (tile: { url?: string | null; signal?: AbortSignal }) =>
                     tracked(o.trackRequest, tile.signal, () =>
                         fetchImageTile(tile.url, tile.signal)
@@ -797,6 +809,9 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // Asks again for a tile the service turned away for a passing
                 // reason, which deck.gl would otherwise keep as failed for as
                 // long as the tile stays cached.
+                // Kept on the layer for the adapter, which holds it through
+                // the request wait when it shows the layer.
+                trackRequest: o.trackRequest,
                 fetch: (url: string, context: Record<string, unknown>) =>
                     tracked(
                         o.trackRequest,

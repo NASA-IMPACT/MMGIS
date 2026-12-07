@@ -47,7 +47,7 @@ import type {
     MapInitOptions,
     BasemapOptions,
 } from '../types/view'
-import type { LayerOptions, LayerOrderContext, OverlayOptions, RefreshContext } from '../types/layers'
+import type { LayerOptions, LayerOrderContext, OverlayOptions, RefreshContext, TrackRequest } from '../types/layers'
 import type {
     MapEventHandler,
     MapEventOptions,
@@ -68,6 +68,7 @@ import {
     pickInfoToResult,
     buildDeckLayer,
     restyleDeckLayer,
+    holdThroughRequestWait,
 } from './DeckGLHelpers'
 import {
     TerraDraw,
@@ -1477,6 +1478,10 @@ export class DeckGLAdapter implements IMapEngine<Deck, Layer, PickingInfo> {
         if (!existing) return
         if (!this._holdsDeckLayer(id, existing)) return
 
+        if (visible && !existing.props.visible)
+            holdThroughRequestWait(
+                (existing.props as { trackRequest?: TrackRequest }).trackRequest
+            )
         this._layers.set(id, existing.clone({ visible }) as Layer)
         this._syncLayers()
     }

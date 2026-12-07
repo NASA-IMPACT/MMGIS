@@ -1,4 +1,4 @@
-import { test, expect, vi } from 'vitest'
+import { test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { DeckGLAdapter } from '../../src/essence/Basics/MapEngines/Adapters/DeckGLAdapter.ts'
 // Import MAP_ENGINE from the lightweight types module rather than MapEngines/index.ts.
 // index.ts transitively imports LeafletAdapter -> leaflet, which references a global
@@ -2497,6 +2497,37 @@ test.describe('DeckGLAdapter', () => {
             adapter.destroy()
             adapter.emit('test')
             expect(fired).toBe(false)
+        })
+    })
+
+    // deck.gl asks for a shown layer's tiles only after its request wait.
+    test.describe('showing a layer that tracks its requests', () => {
+        beforeEach(() => vi.useFakeTimers())
+        afterEach(() => vi.useRealTimers())
+
+        test('counts it as loading through the wait, and only on the way to shown', () => {
+            const adapter = makeAdapter()
+            const done = vi.fn()
+            const trackRequest = vi.fn(() => done)
+            adapter._layers.set(
+                'tiles',
+                makeLayer('tiles', { props: { visible: false, trackRequest } })
+            )
+
+            adapter.setLayerVisibility('tiles', true)
+            expect(trackRequest).toHaveBeenCalledTimes(1)
+            vi.advanceTimersByTime(299)
+            expect(done).not.toHaveBeenCalled()
+            vi.advanceTimersByTime(1)
+            expect(done).toHaveBeenCalledTimes(1)
+
+            adapter._layers.set(
+                'tiles',
+                makeLayer('tiles', { props: { visible: true, trackRequest } })
+            )
+            adapter.setLayerVisibility('tiles', true)
+            adapter.setLayerVisibility('tiles', false)
+            expect(trackRequest).toHaveBeenCalledTimes(1)
         })
     })
 })
