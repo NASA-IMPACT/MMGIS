@@ -69,9 +69,9 @@ let _providerCleanups = []
 // layer's removal drops its record, so requests from before it cannot count
 // against a layer added back under the same name.
 const layerRequests = {}
-// How long a layer with no requests left still reads as loading. An engine
-// that aborts one set of tiles issues the next a moment later, and the gap
-// between them is not the layer going idle.
+// How long a layer with no requests left still reads as loading, so the gap
+// between one set of tiles ending and the next starting, such as a zoom's
+// dropped and new tiles, is not the layer going idle.
 const LOADING_IDLE_GRACE_MS = 100
 
 // Resolved at call time so an open-ended "now" is fresh on every ask.
@@ -523,8 +523,9 @@ const L_ = {
         // Name -> { status: 'ok' | 'error', message } as reported by the map
         // engine's request hooks. Written only via L_.setLayerLoadStatus.
         loadStatus: {},
-        // Name -> true while the main map has tile requests in flight for
-        // the layer; absent otherwise. Written only via L_.trackLayerRequest.
+        // Name -> true while the layer is on and the main map has tile
+        // requests in flight for it; absent otherwise. Written only via
+        // L_._announceLayerLoading.
         loading: {},
         // Name -> LayerDataCoverage: whether the layer's requests are being
         // suppressed for lack of data at the current time, and the declared
@@ -1681,6 +1682,7 @@ const L_ = {
             if (!ignoreToggleStateChange) {
                 if (on) L_.layers.on[s.name] = false
                 if (!on) L_.layers.on[s.name] = true
+                L_._announceLayerLoading(s.name)
             }
 
             if (s.type === 'vector') L_._updatePairings(s.name, !on)
@@ -2735,16 +2737,14 @@ const L_ = {
             })
     },
     // Marks one tile request for a layer as started and returns the idempotent
-    // function that marks it settled. 'layers:loadingChanged' is broadcast
-    // when the layer starts loading and when it has had none outstanding for
-    // LOADING_IDLE_GRACE_MS.
+    // function that marks it settled. A layer has requests outstanding until
+    // LOADING_IDLE_GRACE_MS after its last one settles.
     trackLayerRequest: function (name) {
         const requests = (layerRequests[name] ??= { count: 0, idleTimer: null })
         requests.count += 1
-        if (requests.idleTimer != null) {
-            clearTimeout(requests.idleTimer)
-            requests.idleTimer = null
-        } else if (requests.count === 1) L_._setLayerLoading(name, true)
+        clearTimeout(requests.idleTimer)
+        requests.idleTimer = null
+        L_._announceLayerLoading(name)
         let settled = false
         return function () {
             // A layer removed since, even one added back, is not this one.
@@ -2754,11 +2754,18 @@ const L_ = {
             if (requests.count > 0) return
             requests.idleTimer = setTimeout(() => {
                 delete layerRequests[name]
-                L_._setLayerLoading(name, false)
+                L_._announceLayerLoading(name)
             }, LOADING_IDLE_GRACE_MS)
         }
     },
-    _setLayerLoading: function (name, loading) {
+    // A layer is loading while it is on and has requests outstanding. A layer
+    // switched off reads idle at once, though an engine that hides rather
+    // than removes it may still finish its requests. 'layers:loadingChanged'
+    // is broadcast when that changes.
+    _announceLayerLoading: function (name) {
+        const loading =
+            layerRequests[name] != null && L_.layers.on[name] === true
+        if (loading === (L_.layers.loading[name] === true)) return
         if (loading) L_.layers.loading[name] = true
         else delete L_.layers.loading[name]
         if (window.mmgisAPI)
@@ -4498,8 +4505,7 @@ const L_ = {
                 // for nothing; subscribers hear the layer go idle.
                 clearTimeout(layerRequests[layerUUID]?.idleTimer)
                 delete layerRequests[layerUUID]
-                if (L_.layers.loading[layerUUID])
-                    L_._setLayerLoading(layerUUID, false)
+                L_._announceLayerLoading(layerUUID)
             }
         }
     },

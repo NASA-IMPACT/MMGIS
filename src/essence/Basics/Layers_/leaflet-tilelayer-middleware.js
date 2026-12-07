@@ -135,7 +135,9 @@ var colorFilterExtension = {
             })
         }
         img.onerror = (e) => {
-            this.fire('tileerror', { ...event, error: e })
+            // The tile still shows the image being replaced, so the URL that
+            // failed travels with the event.
+            this.fire('tileerror', { ...event, error: e, url })
             tile.el.src = F_.getBase64Transparent256Tile()
             tile.el.style.opacity = 0
         }

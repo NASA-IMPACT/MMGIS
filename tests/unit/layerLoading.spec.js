@@ -19,6 +19,9 @@ const ALPHA = 'Alpha_0123456789abcdef'
 const BRAVO = 'Bravo_fedcba9876543210'
 // How long L_ waits, with no request left, before calling a layer idle.
 const GRACE = 100
+// How long deck.gl waits after a view change before requesting its tiles,
+// and so how long an aborted request is held in flight.
+const DEBOUNCE = 300
 
 let providers
 let emitted
@@ -51,11 +54,13 @@ beforeEach(() => {
         emit: (event, payload) => emitted.push([event, payload]),
     }
     L_.fina(null, null, null, null, null, null)
+    // Only a layer that is on reads as loading.
+    L_.layers.on = { [ALPHA]: true, [BRAVO]: true }
 })
 
 afterEach(() => {
     outstanding.forEach((done) => done())
-    vi.advanceTimersByTime(GRACE)
+    vi.advanceTimersByTime(DEBOUNCE + GRACE)
     expect(L_.layers.loading).toEqual({})
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -126,7 +131,6 @@ describe('a layer removed while loading', () => {
         L_.layers.data = {
             [ALPHA]: { name: ALPHA, display_name: 'Alpha', type: 'tile' },
         }
-        L_.layers.on = {}
         L_._layersOrdered = [ALPHA]
         L_._layersLoaded = [true]
     })
@@ -156,6 +160,7 @@ describe('a layer removed while loading', () => {
     test('a late settle leaves a layer added back under the same name alone', async () => {
         const late = track(ALPHA)
         await L_.removeLayerFromLayersData(ALPHA)
+        L_.layers.on[ALPHA] = true
         const fresh = track(ALPHA)
         emitted.length = 0
 
@@ -235,9 +240,11 @@ describe('a deck.gl tile layer zoomed while its tiles load', () => {
             url: 'https://example.com/{z}/{x}/{y}.png',
             trackRequest: () => track(ALPHA),
         })
+        // As buildDeckLayer configures the layer's tileset.
         const tileset = new Tileset2D({
             tileSize: 256,
             maxRequests: 6,
+            debounceTime: DEBOUNCE,
             getTileData: (tile) =>
                 layer.props.getTileData({
                     ...tile,
@@ -247,13 +254,13 @@ describe('a deck.gl tile layer zoomed while its tiles load', () => {
 
         // More tiles than deck.gl requests at once: the rest wait their turn.
         tileset.update(viewport(4))
-        await vi.advanceTimersByTimeAsync(10)
+        await vi.advanceTimersByTimeAsync(DEBOUNCE + 10)
         expect(tileset.selectedTiles.length).toBeGreaterThan(6)
         expect(fetch).toHaveBeenCalledTimes(6)
 
         // The zoom drops every request in flight before the next are issued.
         tileset.update(viewport(6))
-        await vi.advanceTimersByTimeAsync(10)
+        await vi.advanceTimersByTimeAsync(DEBOUNCE + 10)
         expect(fetch.mock.calls.every(([, { signal }], i) => i >= 6 || signal.aborted)).toBe(true)
         expect(fetch.mock.calls.length).toBeGreaterThan(6)
 
@@ -262,7 +269,7 @@ describe('a deck.gl tile layer zoomed while its tiles load', () => {
             await vi.advanceTimersByTimeAsync(10)
         }
         expect(tileset.isLoaded).toBe(true)
-        await vi.advanceTimersByTimeAsync(GRACE)
+        await vi.advanceTimersByTimeAsync(DEBOUNCE + GRACE)
 
         expect(changes()).toEqual([LOADING, IDLE])
     })
@@ -417,6 +424,8 @@ describe('trackLeafletLoading', () => {
             { time: 'a' }
         )
         layer.on('tileloadstart', ({ tile }) => tiles.push(tile))
+        const errors = []
+        layer.on('tileerror', (e) => errors.push(e))
         trackLeafletLoading(layer, map, () => track(ALPHA))
         layer.addTo(map)
         landTiles()
@@ -428,10 +437,26 @@ describe('trackLeafletLoading', () => {
 
         const [failed, ...loaded] = swaps
         failed.onerror()
+        // The tile still shows the time it is leaving.
+        expect(errors[0].url).toMatch('/b/')
         loaded.forEach((image) => image.onload())
         // The swap itself waits for the next animation frame.
         vi.advanceTimersByTime(50)
         vi.advanceTimersByTime(GRACE)
+        expect(changes()).toEqual([LOADING, IDLE])
+
+        // Two steps before the first lands: loading until the second does.
+        emitted.length = 0
+        swaps.length = 0
+        layer.refresh(null, false, { time: 'c' })
+        const firstStep = swaps.splice(0)
+        layer.refresh(null, false, { time: 'd' })
+        firstStep.forEach((image) => image.onload())
+        vi.advanceTimersByTime(50 + GRACE)
+        expect(changes()).toEqual([LOADING])
+
+        swaps.forEach((image) => image.onload())
+        vi.advanceTimersByTime(50 + GRACE)
         expect(changes()).toEqual([LOADING, IDLE])
     })
 

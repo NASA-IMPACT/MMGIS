@@ -431,3 +431,30 @@ describe('turning on a layer with no data in the window', () => {
         expect(L_.layers.coverageHidden['Wind']).toBe(true)
     })
 })
+
+// deck.gl hides a layer switched off rather than dropping it, so its requests
+// in flight still run to the end.
+describe('a layer switched off while it loads', () => {
+    test('reads idle at once, and loading again when switched back on', async () => {
+        const emitted = []
+        window.mmgisAPI = {
+            emit: (event, payload) => {
+                if (event === 'layers:loadingChanged') emitted.push(payload)
+            },
+        }
+        L_.layers.on[FLOOD.name] = true
+        const done = L_.trackLayerRequest(FLOOD.name)
+        expect(L_.layers.loading).toEqual({ [FLOOD.name]: true })
+
+        await L_.toggleLayerHelper(L_.layers.data[FLOOD.name], true)
+        expect(L_.layers.loading).toEqual({})
+
+        await L_.toggleLayerHelper(L_.layers.data[FLOOD.name], false)
+        expect(L_.layers.loading).toEqual({ [FLOOD.name]: true })
+        expect(emitted.map((e) => e.loading)).toEqual([true, false, true])
+
+        await L_.removeLayerFromLayersData(FLOOD.name)
+        done()
+        delete window.mmgisAPI
+    })
+})
