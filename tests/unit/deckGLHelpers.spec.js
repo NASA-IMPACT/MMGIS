@@ -409,6 +409,10 @@ test.describe('DeckGLHelpers', () => {
                     tile.abort()
                     await loading
 
+                    // Held through the wait before the next view's tiles.
+                    await vi.advanceTimersByTimeAsync(299)
+                    expect(done).not.toHaveBeenCalled()
+                    await vi.advanceTimersByTimeAsync(1)
                     expect(done).toHaveBeenCalledTimes(1)
                     expect(onLoad).not.toHaveBeenCalled()
                     expect(onError).not.toHaveBeenCalled()

@@ -1919,7 +1919,7 @@ async function makeTileLayer(layerObj, mapContext = null) {
         L_.setLayerLoadStatus(
             layerObj.name,
             'error',
-            `Tile request failed: ${e?.tile?.src || layerUrl}`
+            `Tile request failed: ${e?.url || e?.tile?.src || layerUrl}`
         )
     })
     ctx.layerRegistry.layer[layerObj.name].off('load')

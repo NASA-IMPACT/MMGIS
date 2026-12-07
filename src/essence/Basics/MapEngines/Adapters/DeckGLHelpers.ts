@@ -244,16 +244,24 @@ async function fetchImageTile(
 /**
  * Runs one layer request inside the caller's `trackRequest` bracket: the
  * request counts as in flight from here until it settles, however it settles,
- * which spans any retry waits inside it.
+ * which spans any retry waits inside it. An aborted request stays in flight
+ * for TILE_REQUEST_DEBOUNCE_MS more: deck.gl aborts a view's unfinished tiles
+ * as the view moves and asks for the next view's tiles that long after, so
+ * the move reads as one loading spell.
  */
 function tracked<T>(
     trackRequest: TrackRequest | undefined,
+    signal: AbortSignal | undefined,
     request: () => T | Promise<T>
 ): T | Promise<T> {
     if (!trackRequest) return request()
     const done = trackRequest()
-    // Async so a request that throws before returning still reaches `done`.
-    return (async () => request())().finally(done)
+    const settle = () => {
+        if (signal?.aborted) setTimeout(done, TILE_REQUEST_DEBOUNCE_MS)
+        else done()
+    }
+    // Async so a request that throws before returning still settles.
+    return (async () => request())().finally(settle)
 }
 
 type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
@@ -626,7 +634,7 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // A tile raised to an elevation has height of its own.
                 ...(Number.isFinite(tileElevation) ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
                 getTileData: (tile: { url?: string | null; signal?: AbortSignal }) =>
-                    tracked(o.trackRequest, () =>
+                    tracked(o.trackRequest, tile.signal, () =>
                         fetchImageTile(tile.url, tile.signal)
                     ),
                 onTileError: (error: Error) => {
@@ -790,7 +798,11 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // reason, which deck.gl would otherwise keep as failed for as
                 // long as the tile stays cached.
                 fetch: (url: string, context: Record<string, unknown>) =>
-                    tracked(o.trackRequest, () => mvtFetch(url, context)),
+                    tracked(
+                        o.trackRequest,
+                        context.signal as AbortSignal | undefined,
+                        () => mvtFetch(url, context)
+                    ),
                 ...nativeOptions,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker
