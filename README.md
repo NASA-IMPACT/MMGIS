@@ -85,9 +85,9 @@ _A plugin SDK and a marketplace for sharing plugins are planned._
    Set the database values. `docker-compose.db.yml` creates its database from them:
 
    ```
-   DB_NAME=mmgis
-   DB_USER=mmgis
-   DB_PASS=mmgis
+   DB_NAME=veda
+   DB_USER=veda
+   DB_PASS=veda
    ```
 
    Set `MAPBOX_TOKEN` if you want the basemaps to render. `MMGIS_DEPLOYMENT_MODE` defaults to `full`; set it to `lean` for the static-publishing deployment.
