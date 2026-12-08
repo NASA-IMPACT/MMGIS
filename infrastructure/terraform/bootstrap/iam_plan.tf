@@ -1,5 +1,5 @@
 # Read-only role for PR plan previews (iac-plan.yml). The plan job runs UNBOUND (no
-# `environment:`) so its OIDC subject is repo:<owner/name>:pull_request —
+# `environment:`) so its OIDC subject ends in :pull_request —
 # binding an environment would park a mere PR check behind production's
 # required-reviewer gate. One role covers both environments' roots. Fork PRs
 # get no OIDC token, so no preview (accepted). Named outside mmgis-<env>-* so
@@ -21,8 +21,8 @@ resource "aws_iam_role" "terraform_plan" {
       Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
-        StringEquals = {
-          "token.actions.githubusercontent.com:aud" = local.oidc_aud
+        StringEquals = local.oidc_repository_conditions
+        StringLike = {
           "token.actions.githubusercontent.com:sub" = local.pull_request_sub
         }
       }
