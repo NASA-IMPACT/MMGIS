@@ -9,7 +9,7 @@
 
 ![NASA Disasters Program dashboard built with Plugins Framework](docs/assets/images/disasters-dashboard.jpg)
 
-<p align="center"><em>The NASA Disasters Program dashboard, built with Plugins Framework, comparing Hurricane Helene imagery from October 2 and October 12, 2024.</em></p>
+<p align="center"><em>The NASA Disasters Program dashboard, built with Plugins Framework.</em></p>
 
 
 ## What it is
