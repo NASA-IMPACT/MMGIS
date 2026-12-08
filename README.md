@@ -1,20 +1,20 @@
 <hr>
 <div align="center">
   <h1 align="center">
-      Plugins Framework
+      VEDA Visualization Framework
   </h1>
 </div>
 
-<pre align="center">A plugin-first framework for cloud-optimized Earth data visualization</pre>
+<pre align="center">A plugin-first framework for building cloud-optimized Earth data visualizations</pre>
 
-![NASA Disasters Program dashboard built with Plugins Framework](docs/assets/images/disasters-dashboard.jpg)
+![NASA Disasters Program dashboard built with VEDA Visualization Framework](docs/assets/images/disasters-dashboard.jpg)
 
-<p align="center"><em>The NASA Disasters Program dashboard, built with Plugins Framework.</em></p>
+<p align="center"><em>The NASA Disasters Program dashboard, built with VEDA Visualization Framework.</em></p>
 
 
 ## What it is
 
-Plugins Framework lets teams build spatial dashboards for Earth science data by putting plugins together instead of writing a new app each time. A dashboard is a map, the data layers on it, and a set of plugins arranged around it: a timeline, a layer manager, a chart, an area-of-interest picker and so on. You configure all of it in the Configure page, with no code, and you can publish the finished dashboard as a static site.
+VEDA Visualization Framework lets teams build spatial dashboards for Earth science data by putting plugins together instead of writing a new app each time. A dashboard is a map, the data layers on it, and a set of plugins arranged around it: a timeline, a layer manager, a chart, an area-of-interest picker and so on. You configure all of it in the Configure page, with no code, and you can publish the finished dashboard as a static site.
 
 The framework works with cloud-optimized data served by external services: Cloud Optimized GeoTIFFs through TiTiler, vector tiles, GeoJSON and OGC services, and STAC catalogs. It doesn't bundle those services. You give each one by its URL.
 
@@ -61,8 +61,8 @@ _A plugin SDK and a marketplace for sharing plugins are planned._
 1. Clone the repo and install its dependencies:
 
    ```bash
-   git clone git@github.com:NASA-IMPACT/MMGIS.git
-   cd MMGIS
+   git clone git@github.com:NASA-IMPACT/veda-viz-framework.git
+   cd veda-viz-framework
    npm ci
    ```
 
