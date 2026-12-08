@@ -1,280 +1,137 @@
 <hr>
 <div align="center">
   <h1 align="center">
-      MMGIS (Multi-Mission Geographic Information System)
+      Plugins Framework
   </h1>
 </div>
 
-<pre align="center">Spatial Data Infrastructure for Planetary Missions</pre>
+<pre align="center">A plugin-first framework for cloud-optimized Earth data visualization</pre>
 
-<span style="display:block;text-align:center">![Example](/docs/assets/images/Full_Example.png)</span>
+![NASA Disasters Program dashboard built with Plugins Framework](docs/assets/images/disasters-dashboard.jpg)
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15237385.svg)](https://doi.org/10.5281/zenodo.15237385)
+
+## What it is
+
+Plugins Framework lets teams build spatial dashboards for Earth science data by putting plugins together instead of writing a new app each time. A dashboard is a map, the data layers on it, and a set of plugins arranged around it: a timeline, a layer manager, a chart, an area-of-interest picker and so on. You configure all of it in the Configure page, with no code, and you can publish the finished dashboard as a static site.
+
+The framework works with cloud-optimized data served by external services: Cloud Optimized GeoTIFFs through TiTiler, vector tiles, GeoJSON and OGC services, and STAC catalogs. It doesn't bundle those services. You give each one by its URL.
+
+---
+
+## Plugins come first
+
+Plugins are what dashboards are made of. The core supplies the map, layers, time and layout, and plugins do everything else:
+
+- **They talk through the event bus, not through each other.** Plugins publish events and answer requests on `window.mmgisAPI` (`on`, `emit`, `request`). They don't import one another or reach into the core. Two plugins that do the same job can be swapped without changing any code. See the [Event Bus API](docs/pages/APIs/JavaScript/Main/Event-Bus-API.md).
+- **The core reaches every map engine through one interface.** Map engines (deck.gl, Leaflet) sit behind a shared adapter, so a plugin that uses that interface works on any engine.
+- **They can be placed anywhere.** A plugin renders into whatever container the layout gives it: a side panel, a floating panel or a region over the map. It isn't tied to a fixed slot.
+- **They wire together.** One plugin's output feeds another's input. For example, AOI publishes an area, FetchStats requests statistics for that area, and Chart draws them. FetchTimeseries feeds SeriesChart the same way.
+- **They describe their own settings.** Each plugin ships a `config.json` with its options and defaults. The Configure page builds its forms from that file, so people who don't code can set plugins up.
+
+To write a plugin, start with the [modern tool pattern](src/essence/Tools/MODERN_TOOL_PATTERN.md) and the [plugin communication ADR](docs/adr/20260209-plugin-communication-model.md).
+
+_A plugin SDK and a marketplace for sharing plugins are planned._
 
 ---
 
 ## Features
 
-- Web-based mapping interface
-- 2D slippy map
-- 3D globe with tiled height data
-- Image viewer capable of showing mosaics with targets
-- 5 fully customizable layer types
-- Easy to use CMS
-- Multi-user vector drawing
-- Elevation profiler
-- Custom projections
-- Tiling scripts
-- COGs
-- TiTiler
-- STAC
-- And so much more...
-
----
-
-## [Full documentation](https://nasa-ammos.github.io/MMGIS/)
-
----
-
-## Deployment modes
-
-MMGIS builds from one codebase into two deployment shapes, selected by the `MMGIS_DEPLOYMENT_MODE` environment variable:
-
-- **`full`** (default) — the complete MMGIS application as shipped today. Used when the variable is unset.
-- **`lean`** — a lighter, smaller-footprint deployment that deliberately turns a set of server features off (geodata management, the bundled sidecar services/proxy, the on-disk mission filesystem, the link shortener, server-side raster utilities) and turns on the dashboard publish flow. Database tables for the gated-off features are still created (only the server routes are gated off), so they sit unused in lean rather than being absent.
-
-CI runs the end-to-end / boot suite once per mode.
+- **Flexible layout:** plugins can go in side panels, floating panels or regions over the map, instead of fixed slots. Several panels can be open at once, each can be minimized or closed, and floating panels take an offset for each side.
+- **Pluggable map engines:** the core reaches every map engine through one adapter interface. Each mission picks its engine (deck.gl or Leaflet), and a plugin that uses the interface works on any engine.
+- **Themes, styling and branding:** dashboards ship with a default theme that complies with the NASA Horizon Design System (HDS), and you can create your own by changing the USWDS design tokens. You can also brand each dashboard with its own logo and link, a tag, a favicon and a page title.
+- **Static dashboard publishing:** a finished mission can be built into a static bundle and served from S3 and CloudFront, with no backend. This is the `lean` deployment mode.
+- **Configurable applications:** each dashboard is set up in the Configure page, with no code:
+  - **Basemaps:** switch between basemap styles, and turn groups of basemap layers on and off.
+  - **Layers:** raster and vector layers, grouped and ordered, with opacity, colormaps and value-based styling that viewers can change while they use the dashboard.
+  - **Data:** cloud-optimized sources reached by URL, such as Cloud Optimized GeoTIFFs through TiTiler, vector tiles, GeoJSON, WMS/WMTS/XYZ and STAC. Layers can be time-enabled and step through time.
 
 ---
 
 ## Installation
 
----
+### Requirements
 
-## Installing with Docker
-
-`/` will always refer to the repo's root directory
-
-1. Clone the repo  
-   `git clone https://github.com/NASA-AMMOS/MMGIS`
-
-1. From within `/`  
-   `npm install`
-
-### Building
-
-To build the Docker image, run:
-`docker build -t <image tag> .`
-
-### Preparing
-
-#### .env
-
-- Copy `/sample.env` to `.env`  
-   `cp sample.env .env`
-- Open `.env` and update the following:
-
-  ```
-  DB_NAME=<name>
-  DB_USER=<user>
-  DB_PASS=<password>
-  ```
-
-  From the install example:
-
-  ```
-  DB_NAME=db
-  DB_USER=postgres
-  DB_PASS=<POSTGRES_PASSWORD (see below)>
-  ```
-
-- Set all the ENV variables in `.env`. More information about the ENVs can be found [here.](https://nasa-ammos.github.io/MMGIS/setup/envs)
-
-#### docker-compose.yml
-
-This repo contains a `docker-compose.yml` file that defines services for the application and a PostgreSQL database with PostGIS installed. Credentials are read from your `.env` file.
-
-- The `Missions` directory is automatically mounted into the container.
-- Optional STAC and TiTiler services are available via Docker Compose profiles. To enable them, use `docker-compose --profile stac up` and set their respective `.env` variable `WITH_{service}` to true.
-
-### Running
-
-Run: `docker-compose up --build`
-
-### First Time UI Setup
-
-1. Setup the admin account:
-
-   - In your browser, navigate to `http://localhost:8888/configure`
-   - Sign up for an Administrator account (The Administrator account is always the first user in the database and you are only prompted to create an Administrator account if there are no other users)
-
-1. Now sign in with you Administrator credentials
-
-1. Click `NEW MISSION`  
-   Enter a new mission name and click `MAKE MISSION`  
-   Optional: (Use the mission name `"Test"` (case-sensitive) to make the sample mission)
-
-Navigate to `http://localhost:8888`.
-
-See the [configuration documentation](https://nasa-ammos.github.io/MMGIS/configure/) for more information on how to use the configure page to customize and add data to MMGIS.
-
-## Installing Without Docker
-
-### System Requirements
-
-1. Install the latest version of [Node.js v20.11.1+](https://nodejs.org/en/download/).
-
-1. Install [PostgreSQL v16+](https://www.enterprisedb.com/downloads/postgres-postgresql-downloads). Detailed [install instructions](https://www.postgresqltutorial.com/postgresql-getting-started/) for all platforms.
-1. Install [PostGIS 3+](https://postgis.net/install/). From the above install, you can use the 'Application Stack Builder' to install PostGIS or the default [PostGIS install instructions](https://postgis.net/install/) for all platforms.
-1. Make a new PostgreSQL database and remember the user, password and database name.
-   Use 'psql' or the 'SQL Shell' to log into Postgres. It will prompt you for the username and password made during the install.
-
-#### Python Environment
-
-1. Install [micromamba 2+](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html)
-   #### Windows:
-   1. In powershell run:
-      ```
-      Invoke-Expression ((Invoke-WebRequest -Uri https://micro.mamba.pm/install.ps1).Content)
-      ```
-   1. Initialize the shell with:
-      ```
-      micromamba shell init --shell cmd.exe --root-prefix=your\path\to\mamba
-      ```
-   1. In a command window in the MMGIS root directory run:
-      ```
-      micromamba env create -y --name mmgis --file=python-environment.yml
-      ```
-      - If you encounter an error like: `..\mamba\condabin\micromamba"' is not recognized as an internal or external command, operable program or batch file.`, then copy the `mamba.bat` file in that directory to `micromamba.bat`
-   1. Confirm the installation and initialization went well with:
-      ```
-      micromamba run -n mmgis gdalinfo --version
-      ```
-   1. Activate the environment before running `npm start`
-      ```
-      micromamba activate mmgis
-      ```
-   #### Legacy (without micromamba):
-   - GDAL [3.4+](https://gdal.org/download.html) with Python bindings (Windows users may find [these](https://github.com/cgohlke/geospatial-wheels/releases) helpful)
-   - Python [>=3.10 and <3.13](https://www.python.org/downloads/)
-   - From root MMGIS directory: `python -m pip install -r python-requirements.txt`
-   - Ensure your `PROJ_LIB` system ENV points to the proj.db install through python.
-   - Note: MMGIS expects and uses the command `python` only and not `python3` or variations.
+- [Node.js 20+](https://nodejs.org/en/download/)
+- [Docker](https://docs.docker.com/get-docker/). It runs the PostgreSQL and PostGIS database.
 
 ### Setup
 
-`/` will always refer to the repo's root directory
+1. Clone the repo and install its dependencies:
 
-1. Clone the repo  
-   `git clone https://github.com/NASA-AMMOS/MMGIS`
-
-1. From within `/`  
-   `npm install`
-
-1. Copy `/sample.env` to `.env`  
-   `cp sample.env .env`
-
-1. Open `.env` and update the following:
-
-   ```
-   DB_NAME=<name>
-   DB_USER=<user>
-   DB_PASS=<password>
+   ```bash
+   git clone git@github.com:NASA-IMPACT/MMGIS.git
+   cd MMGIS
+   npm ci
    ```
 
-   From the install example:
+   Don't use `--legacy-peer-deps`, because it drops the deck.gl peer packages.
+
+1. Build the themes. This copies the font and image assets out of `node_modules` and compiles the theme SCSS into `public/css/`:
+
+   ```bash
+   npm run build:themes
+   ```
+
+   Run it again after you change a theme's SCSS.
+
+1. Create your `.env` file:
+
+   ```bash
+   cp sample.env .env
+   ```
+
+   Set the database values. `docker-compose.db.yml` creates its database from them:
 
    ```
    DB_NAME=mmgis
-   DB_USER=postgres
-   DB_PASS=<password>
+   DB_USER=mmgis
+   DB_PASS=mmgis
    ```
 
-1. Run `npm run build` to bundle up the code (first time or if there are any changes)
+   Set `MAPBOX_TOKEN` if you want the basemaps to render. `MMGIS_DEPLOYMENT_MODE` defaults to `full`; set it to `lean` for the static-publishing deployment.
 
-1. Go into /configure and run `npm install` followed by `npm run build` to build the configuration site.
+1. Seed the baseline database. It creates an admin account (`admin` / `admin`) and the `full-demo` mission:
 
-1. Go back to the root `/` directory
+   ```bash
+   npm run db:start
+   .claude/skills/mmgis-deployment/scripts/seed-template-db.sh
+   ```
 
-1. Run `micromamba activate mmgis` or `python -m pip install -r python-requirements.txt` (if not using python environments)
+   You can skip this step. If you do, open `http://localhost:8888/configure` after the first start and sign up. The first account becomes the administrator.
 
-1. If using adjacent-servers (titiler, stac, ...) make `.env` files from the samples within the `/adjacent-servers/{servers}/` directory.
+1. Start the app:
 
-1. Run `npm run start:prod`
+   ```bash
+   npm start
+   ```
 
-1. Setup the admin account:
+   `npm start` starts the database container if it isn't running, creates the schema and starts the server. In development the API runs on `PORT` (8888) and the dashboard is served on `PORT+1` (8889) with hot reloading.
 
-   - In your browser, navigate to `http://localhost:8888/configure`
-   - Sign up for an Administrator account (The Administrator account is always the first user in the database and you are only prompted to create an Administrator account if there are no other users)
+1. Open `http://localhost:8888/configure` to build missions. Open `http://localhost:8888` to view them.
 
-1. Now sign in with you Administrator credentials
+To run several deployments side by side, for example one per git worktree, see the [local deployment guide](.claude/skills/mmgis-deployment/SKILL.md).
 
-1. Click `NEW MISSION`  
-   Enter a new mission name and click `MAKE MISSION`  
-   (Use the mission name `"Test"` (case-sensitive) to make the sample mission)
+### Other commands
 
-Go to `http://localhost:8888` to see the `Test` mission
-
-_Note:_ The development environment (`npm start`) and only the development environment uses two port numbers `8888` and `8889` (by default) — the latter for the main site and the former for the ancillary pages (such as `/configure` and `/docs`)
-
----
-
-## Scripts
-
-### Production
-
-1. Run `npm run build` to bundle up the code (first time or if there are any changes)
-
-1. Run `micromamba activate mmgis`(if applicable)
-
-1. Run `npm run start:prod`
-
-### Development
-
-1. Run `micromamba activate mmgis`(if applicable)
-
-1. Run `npm start`
-
-### Test
-
-1. Run `npm run test`  
-   _Note:_ Jest has just been added in v2.0.0 and test suites are still very limited. There is strong interest to move to Playwright.
+| Command | What it does |
+|---|---|
+| `npm run db:start` / `npm run db:stop` | Start or stop the database container |
+| `npm run build:themes` | Copy the theme assets and compile the theme CSS |
+| `npm run start:no-docker` | Start against a database that is already running |
+| `npm run build` then `npm run start:prod` | Make a production build and serve it |
+| `npm run test:unit` | Unit tests (Vitest) |
+| `npm run test:e2e` | End-to-end tests (Playwright) |
+| `npm run typecheck` | TypeScript check |
 
 ---
 
 ## Documentation
 
-### [The latest online documentation can be found here.](https://nasa-ammos.github.io/MMGIS/)
-
-Additionally, documentation pages are served at `http://localhost:8888/docs` or immediately within the [`docs/pages/markdowns`](/docs/pages/markdowns) directory.
-
----
-
-## Plugins
-
-MMGIS supports a flexible plugin system for adding custom tools and backend functionality without modifying the core codebase.
-
-### Tool Plugins
-
-Place custom tools in directories matching `/src/essence/*Private-Tools*` or `/src/essence/*Plugin-Tools*`. These directories are automatically gitignored and loaded when you run `npm run build`.
-
-### Backend Plugins
-
-Place custom backends in directories matching `/API/*Private-Backend*` or `/API/*Plugin-Backend*`. These directories are automatically gitignored and loaded when you run `npm start`.
-
-For detailed plugin development instructions, see the [Contributing Guide](https://nasa-ammos.github.io/MMGIS/contributing/).
-
----
-
-## Contributing
-
-Check out our contributing guide [here.](CONTRIBUTING.md)
-
----
-
-## Code of Conduct
-
-Check out our code of conduct [here.](CODE_OF_CONDUCT.md)
+- [Event Bus API](docs/pages/APIs/JavaScript/Main/Event-Bus-API.md): how plugins communicate
+- [Modern tool pattern](src/essence/Tools/MODERN_TOOL_PATTERN.md): how to write a plugin
+- [Architecture decision records](docs/adr/): layout, map engines, styling, plugin communication and generated configs
+- [Infrastructure](docs/infrastructure/README.md): AWS deployment and the publishing pipeline
+- [Vision](vision.md): where the project is going
 
 ---
 
@@ -293,10 +150,3 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
-
-## Contacts
-
-Dr. Fred J. Calef III - fred.calef@jpl.nasa.gov  
-Tariq K. Soliman - tariq.k.soliman@jpl.nasa.gov
-
-Or join us on **[Slack](https://nasa-ammos.slack.com/archives/C076L0Q1P4H)**
