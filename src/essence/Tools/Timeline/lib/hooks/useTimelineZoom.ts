@@ -14,6 +14,7 @@ import {
     type ViewWindow,
 } from '../utils/zoomWindow'
 import { useWindowTransition } from './useWindowTransition'
+import { prefersReducedMotion } from '../utils/reducedMotion'
 
 /** How much of the union's span a fit leaves clear at each edge. */
 const PAD_FRACTION = 0.04
@@ -312,13 +313,20 @@ export function useTimelineZoom({
     // yet to see, since the window change it asked for lands in the same
     // render as the window, and the reconciliation brings any window into
     // range as part of the render that sees it.
+    //
+    // A commit made with no transition in flight is where the view has come
+    // to rest, which is when a contraction held back for it is released.
     const commit = useCallback((next: ViewWindow) => {
-        if (sameWindow(viewRef.current, next)) return
-        viewRef.current = next
-        setViewState(next)
+        if (!sameWindow(viewRef.current, next)) {
+            viewRef.current = next
+            setViewState(next)
+        }
+        if (!transitionRef.current?.target()) releaseRef.current()
     }, [])
 
     const transition = useWindowTransition(commit)
+    const transitionRef = useRef<typeof transition | null>(null)
+    transitionRef.current = transition
 
     // A gesture is the user's own hand on the view: it takes effect at once,
     // and a transition still running would only fight it.
@@ -388,6 +396,22 @@ export function useTimelineZoom({
         boundsChangeRef.current(target.start, target.end)
     }, [])
 
+    /**
+     * A window the layers call for that is narrower than the one held, kept
+     * back until the view has moved inside it. Committed at once, it would
+     * clamp the view into it in a single frame; held back, the view flies
+     * within the wider window, and the window closes in behind it. Released
+     * by the commit that brings the view to rest, a gesture included.
+     */
+    const contractionRef = useRef<ViewWindow | null>(null)
+    const releaseRef = useRef(() => {})
+    releaseRef.current = () => {
+        const target = contractionRef.current
+        if (!target) return
+        contractionRef.current = null
+        requestBounds(target)
+    }
+
     /** Frames the extents given within `within`, in transition. */
     const frame = useCallback(
         (extents: ViewWindow[], within: ViewWindow) => {
@@ -453,22 +477,60 @@ export function useTimelineZoom({
     // view is reframed. A layer set naming no bounds of its own leaves the
     // window where the last one put it. Navigating a layer past the window
     // opens it until the layer set next changes.
+    //
+    // A window that grows is opened at once, so the view can fly out into
+    // it. A side that shrinks is closed only once the view has come to rest
+    // inside it: the fit, or with auto-fit disarmed the view slid inside it,
+    // flies first, and `contractionRef` holds the rest of the change. Under
+    // reduced motion nothing flies, and the window is set in one request.
     useEffect(() => {
         let within = boundsRef.current
+        let contracting = false
         if (windowSignatureRef.current !== signature) {
             windowSignatureRef.current = signature
-            const target = layersWindow(layers, within, minMs)
+            contractionRef.current = null
+            const held = boundsRef.current
+            const target = layersWindow(layers, held, minMs)
             if (target) {
-                requestBounds(target)
+                const opened: ViewWindow = prefersReducedMotion()
+                    ? target
+                    : {
+                          start: target.start < held.start ? target.start : held.start,
+                          end: target.end > held.end ? target.end : held.end,
+                      }
+                requestBounds(opened)
+                if (!sameWindow(opened, target)) {
+                    contractionRef.current = target
+                    contracting = true
+                }
                 within = target
             }
         }
 
-        if (!autoFit) return
-        if (fittedSignatureRef.current === signature) return
-        fittedSignatureRef.current = signature
-        frame(ownExtents, within)
-    }, [autoFit, signature, layers, minMs, requestBounds, frame, ownExtents])
+        if (autoFit && fittedSignatureRef.current !== signature) {
+            fittedSignatureRef.current = signature
+            frame(ownExtents, within)
+        } else if (contracting) {
+            const origin = transition.target() ?? viewRef.current
+            const inside = clampWindow(origin, within, minMs)
+            if (!sameWindow(origin, inside)) {
+                transition.animateTo(viewRef.current, inside)
+            }
+        }
+
+        if (contractionRef.current && !transition.target()) {
+            releaseRef.current()
+        }
+    }, [
+        autoFit,
+        signature,
+        layers,
+        minMs,
+        requestBounds,
+        frame,
+        ownExtents,
+        transition,
+    ])
 
     const fitToLayers = useCallback(() => {
         fittedSignatureRef.current = signature

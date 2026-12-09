@@ -881,6 +881,42 @@ describe('useTimelineZoom', () => {
             expect(requested).toHaveLength(1)
         })
 
+        test('a window that contracts closes only once the view has flown inside it', () => {
+            // Closed at once, the window would clamp the view into it in one
+            // frame. The view flies within the window held, and the window
+            // follows it in when the flight lands.
+            const owned = (name: string, start: string, end: string) =>
+                layer(
+                    name,
+                    nav({
+                        start: new Date(start),
+                        end: new Date(end),
+                        hasOwnStart: true,
+                        hasOwnEnd: true,
+                    })
+                )
+            const late = owned('Late', '2019-06-01T00:00:00Z', '2019-09-01T00:00:00Z')
+            const early = owned('Early', '2018-01-01T00:00:00Z', '2018-06-01T00:00:00Z')
+            const both = win('2018-01-01T00:00:00Z', '2019-09-01T00:00:00Z')
+
+            render(defaults({ bounds: both, layers: [late, early] }))
+            settle()
+            expect(iso(api.view)).toEqual(iso(both))
+            expect(requested).toEqual([])
+
+            render(defaults({ bounds: both, layers: [late] }))
+            frames(6)
+            expect(requested).toEqual([])
+            expect(api.view.start.getTime()).toBeGreaterThan(both.start.getTime())
+            expect(api.view.start.getTime()).toBeLessThan(late.navigation!.start.getTime())
+
+            settle()
+            expect(requested.map(iso)).toEqual([
+                ['2019-06-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
+            expect(iso(api.view)).toEqual(iso(requested[0]))
+        })
+
         test('a fit made on mount survives a development-mode effect replay', () => {
             act(() => {
                 root.render(
