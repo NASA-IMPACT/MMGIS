@@ -34,11 +34,7 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
     children
 }) => {
     const popupRef = useRef<HTMLDivElement>(null)
-    // space is the room between the anchor and the viewport edge on the
-    // placement side. It is handed to the stylesheet as --floating-popover-space
-    // so tall content can cap its height and scroll instead of flipping across
-    // the anchor.
-    const [pos, setPos] = useState({ top: 0, left: 0, space: 0 })
+    const [pos, setPos] = useState({ top: 0, left: 0 })
     // Whether focus currently sits inside the popover. Read on close, when the
     // portal's DOM is already detached and document.activeElement has fallen
     // back to <body>, so it can't be worked out from the DOM by then.
@@ -134,18 +130,15 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
 
             let top = 0
             let left = 0
-            let space = window.innerHeight - 16
 
             switch (placement) {
                 case 'top':
                     top = anchorRect.top - popupRect.height - offset
                     left = anchorRect.left + (anchorRect.width / 2) - (popupRect.width / 2)
-                    space = anchorRect.top - offset - 8
                     break
                 case 'bottom':
                     top = anchorRect.bottom + offset
                     left = anchorRect.left + (anchorRect.width / 2) - (popupRect.width / 2)
-                    space = window.innerHeight - anchorRect.bottom - offset - 8
                     break
                 case 'left':
                     top = anchorRect.top + (anchorRect.height / 2) - (popupRect.height / 2)
@@ -179,14 +172,10 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
 
             // Prevent React state updates if the position hasn't changed to avoid infinite loops
             setPos(prev => {
-                if (
-                    Math.abs(prev.top - top) < 1 &&
-                    Math.abs(prev.left - left) < 1 &&
-                    Math.abs(prev.space - space) < 1
-                ) {
+                if (Math.abs(prev.top - top) < 1 && Math.abs(prev.left - left) < 1) {
                     return prev
                 }
-                return { top, left, space }
+                return { top, left }
             })
         }
 
@@ -229,7 +218,6 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
                 zIndex: 999999,
                 top: `${pos.top}px`,
                 left: `${pos.left}px`,
-                ['--floating-popover-space' as string]: `${Math.max(0, pos.space)}px`,
                 // visibility hidden on first render if pos is 0,0 to prevent flicker in top left
                 visibility: pos.top === 0 && pos.left === 0 ? 'hidden' : 'visible'
             }}

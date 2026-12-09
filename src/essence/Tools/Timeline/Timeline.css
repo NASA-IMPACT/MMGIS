@@ -471,15 +471,10 @@
     border-radius: 8px;
     box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
     padding: 12px 16px;
-    box-sizing: border-box;
     width: 340px;
-    max-width: calc(100vw - 16px);
-    /* Capped to the room above the info button, so on a short viewport the
-       list scrolls rather than flipping down over the timeline header. */
-    max-height: var(--floating-popover-space, calc(100vh - 16px));
-    overflow-y: auto;
     z-index: 999999;
     animation: tooltipFadeIn 0.15s ease;
+    pointer-events: none;
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
 }
 
