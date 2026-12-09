@@ -33,20 +33,26 @@ sequenceDiagram
 
 | Role | Purpose | Trusted by |
 | --- | --- | --- |
-| `mmgis-terraform-apply-development` | Infrastructure apply, dev | `repo:NASA-IMPACT/MMGIS:environment:development` + account root |
-| `mmgis-terraform-apply-production` | Infrastructure apply, prod | `repo:NASA-IMPACT/MMGIS:environment:production` + account root |
-| `mmgis-terraform-plan` | Read-only PR plan previews (both envs) | `repo:NASA-IMPACT/MMGIS:pull_request` |
-| `mmgis-development-github-deploy` | Update the running app image and its rollout strategy only, dev | `repo:NASA-IMPACT/MMGIS:environment:development` |
-| `mmgis-production-github-deploy` | Update the running app image and its rollout strategy only, prod | `repo:NASA-IMPACT/MMGIS:environment:production` |
+| `mmgis-terraform-apply-development` | Infrastructure apply, dev | the repository's `development` environment + account root |
+| `mmgis-terraform-apply-production` | Infrastructure apply, prod | the repository's `production` environment + account root |
+| `mmgis-terraform-plan` | Read-only PR plan previews (both envs) | the repository's pull-request jobs |
+| `mmgis-development-github-deploy` | Update the running app image and its rollout strategy only, dev | the repository's `development` environment |
+| `mmgis-production-github-deploy` | Update the running app image and its rollout strategy only, prod | the repository's `production` environment |
 
 The bootstrap root also creates the three state buckets, the two permissions boundaries (`mmgis-ci-role-boundary-<env>`, attached to every CI-created role), the KMS key that encrypts the database admin password's secret, and the service-linked role CloudFront runs both environments' VPC origins under.
+
+### The repository is trusted by id, not by name
+
+"The repository" in the table means GitHub's numeric ids for it, never its name. Every trust policy requires an exact match on the token's `repository_id` and `repository_owner_id` claims, set by `github_repository_id` and `github_repository_owner_id` in the bootstrap root. GitHub assigns those ids once and never reuses them, so renaming the repository or the organization does not lock CI out, and a different repository that later takes the same name cannot sign in. Trusting the name instead is what broke every pipeline when the repository was renamed from `MMGIS`.
+
+The subject is matched as well, because it is the only claim that carries the pull-request context and IAM requires a subject condition on every GitHub trust policy. Since the rename the repository uses GitHub's immutable subject format, `repo:<owner>@<owner id>/<name>@<repo id>:<context>`; the trust policies wildcard the two names in it (`repo:*@<owner id>/*@<repo id>:<context>`) and match the ids and the context exactly.
 
 ### OIDC subjects: environment vs pull_request
 
 The identity a GitHub Actions job presents to AWS (its OIDC "subject") depends on whether the job declares a GitHub environment (the `environment:` key in the workflow):
 
-- Jobs **with** a GitHub environment present `repo:<owner/name>:environment:<env>`. The infrastructure and app-deploy workflows declare `environment:` at job level — that declaration is also what makes production wait for required reviewers — so their roles trust the environment-form subject. Renaming a GitHub environment breaks CI's ability to sign in to these roles.
-- Jobs **without** one present `repo:<owner/name>:pull_request`. The plan job deliberately declares none: declaring a GitHub environment would change its subject to the environment form and make a mere PR check wait for production's reviewer approval. Fork PRs on a public repo receive no OIDC token at all, so outside contributors get no plan preview — accepted, and the workflow says so with a neutral notice.
+- Jobs **with** a GitHub environment present a subject ending in `:environment:<env>`. The infrastructure and app-deploy workflows declare `environment:` at job level — that declaration is also what makes production wait for required reviewers — so their roles trust the environment-form subject. Renaming a GitHub environment breaks CI's ability to sign in to these roles.
+- Jobs **without** one present one ending in `:pull_request`. The plan job deliberately declares none: declaring a GitHub environment would change its subject to the environment form and make a mere PR check wait for production's reviewer approval. Fork PRs on a public repo receive no OIDC token at all, so outside contributors get no plan preview — accepted, and the workflow says so with a neutral notice.
 
 The apply roles can additionally be signed in to by the account's own IAM users (`sts:AssumeRole` from the **account root**), so an operator can run the scratch verification and deploy by hand when CI itself is broken. This grants nothing by itself — the operator still needs their own `sts:AssumeRole` allow — so it adds no new way in from outside the account. The plan and deploy roles do not carry it; nothing requires a human to hold them.
 

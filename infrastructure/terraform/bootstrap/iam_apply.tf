@@ -30,16 +30,16 @@ resource "aws_iam_role" "terraform_apply" {
     Version = "2012-10-17"
     Statement = [
       {
-        # The apply job binds `environment: <env>`, so its OIDC token presents
-        # repo:<owner/name>:environment:<env> — a branch-ref subject would
-        # fail, and renaming the GitHub Environment breaks assume outright.
+        # The apply job binds `environment: <env>`, so its OIDC subject ends
+        # in :environment:<env> — a branch-ref subject would fail, and
+        # renaming the GitHub Environment breaks assume outright.
         Sid       = "GitHubOidcEnvironmentScoped"
         Effect    = "Allow"
         Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
         Action    = "sts:AssumeRoleWithWebIdentity"
         Condition = {
-          StringEquals = {
-            "token.actions.githubusercontent.com:aud" = local.oidc_aud
+          StringEquals = local.oidc_repository_conditions
+          StringLike = {
             "token.actions.githubusercontent.com:sub" = local.environment_subs[each.key]
           }
         }

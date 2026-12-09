@@ -28,15 +28,15 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      # Environment-bound jobs present repo:<owner/name>:environment:<env>;
+      # Environment-bound jobs present a subject ending in :environment:<env>;
       # the GitHub Environment names must keep matching these strings exactly.
       Sid       = "GitHubOidcEnvironmentScoped"
       Effect    = "Allow"
       Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
-        StringEquals = {
-          "token.actions.githubusercontent.com:aud" = local.oidc_aud
+        StringEquals = local.oidc_repository_conditions
+        StringLike = {
           "token.actions.githubusercontent.com:sub" = local.environment_subs[each.key]
         }
       }
