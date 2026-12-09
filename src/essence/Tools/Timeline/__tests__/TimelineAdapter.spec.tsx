@@ -385,7 +385,7 @@ describe('TimelineAdapter layer navigation', () => {
         expect(navButton('next date')).not.toBeNull()
         // Nothing of the basemap's own to move through.
         expect(
-            container.querySelector('[aria-label^="Basemap:"]')
+            container.querySelector('button[aria-label^="Basemap:"]')
         ).toBeNull()
     })
 

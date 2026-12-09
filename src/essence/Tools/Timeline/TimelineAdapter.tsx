@@ -35,6 +35,7 @@ import {
     stepTime,
     clampDate,
     resolveLayerTimeRanges,
+    INSTANT_FORMAT,
 } from './lib/utils/timeUtils'
 import {
     resolveLayerNavigation,
@@ -759,7 +760,7 @@ export const TimelineAdapter: React.FC = () => {
                         startTime={startTime}
                         endTime={endTime}
                         timeMode="HOUR"
-                        dateFormat="MMM D, YYYY · HH:mm [UTC]"
+                        dateFormat={INSTANT_FORMAT}
                         onDateChange={commitAndReveal}
                         onTodayClick={handleToday}
                         onCompareClick={handleCompareClick}

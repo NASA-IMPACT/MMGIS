@@ -205,7 +205,7 @@ function drawnBars(
 }
 
 /**
- * What a box's tooltip names it: its period, or the periods it runs across.
+ * What a box is named on hover: its period, or the periods it runs across.
  * A span without a label of its own is named by its bounds, at the precision
  * of the layer's cadence.
  */
@@ -248,6 +248,8 @@ export const LayerTimeline: React.FC<LayerTimelineProps> = React.memo(({
                     (dx) => dx - half > x && dx + half < x + width
                 )
 
+                const label = barLabel(bar, layer.navigation?.interval)
+
                 return (
                     <React.Fragment key={index}>
                         <rect
@@ -259,13 +261,12 @@ export const LayerTimeline: React.FC<LayerTimelineProps> = React.memo(({
                             style={{ fill: barFill(layer.color) }}
                             rx={4}
                             className="layer-time-range"
-                        >
-                            <title>
-                                {layer.displayName}
-                                {'\n'}
-                                {barLabel(bar, layer.navigation?.interval)}
-                            </title>
-                        </rect>
+                            role="img"
+                            aria-label={`${layer.displayName}: ${label}`}
+                            /* Read by the chart's hover readout */
+                            data-layer={layer.displayName}
+                            data-bounds={label}
+                        />
                         {pinched.length > 0 && (
                             // One path for every division on screen, rather
                             // than an element each.

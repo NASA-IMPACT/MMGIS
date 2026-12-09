@@ -87,9 +87,7 @@ describe('LayerTimeline', () => {
             ])
         )
 
-        expect(rect.querySelector('title')?.textContent).toBe(
-            'Sparse Layer\n2020-03-04'
-        )
+        expect(rect.getAttribute('aria-label')).toBe('Sparse Layer: 2020-03-04')
     })
 
     /**
@@ -218,8 +216,8 @@ describe('LayerTimeline', () => {
     test('names a joined box from its first period to its last', () => {
         const [rect] = render(layerWith([hour(0), hour(3), hour(7)]))
 
-        expect(rect.querySelector('title')?.textContent).toBe(
-            'Sparse Layer\n2020-01-01T00 to 2020-01-01T07'
+        expect(rect.getAttribute('aria-label')).toBe(
+            'Sparse Layer: 2020-01-01T00 to 2020-01-01T07'
         )
     })
 
@@ -239,8 +237,8 @@ describe('LayerTimeline', () => {
         const rects = render(layerWith([hour(7), hour(0), hour(3)]))
 
         expect(rects).toHaveLength(1)
-        expect(rects[0].querySelector('title')?.textContent).toBe(
-            'Sparse Layer\n2020-01-01T00 to 2020-01-01T07'
+        expect(rects[0].getAttribute('aria-label')).toBe(
+            'Sparse Layer: 2020-01-01T00 to 2020-01-01T07'
         )
     })
 
@@ -333,13 +331,13 @@ describe('LayerTimeline divisions and edges', () => {
 
     const bars = () => Array.from(container.querySelectorAll('rect'))
 
-    /** The bounds the one bar's tooltip names, under the layer's name. */
+    /** The bounds the one bar is named by on hover. */
     const hoverBounds = (time: LayerTimeConfig) => {
         render(
             periodic({ enabled: true, ...time }),
             scaleOver('2020-01-01T00:00:00Z', '2021-01-01T00:00:00Z')
         )
-        return bars()[0].querySelector('title')?.textContent?.split('\n')[1]
+        return bars()[0].getAttribute('data-bounds')
     }
 
     test.each([
