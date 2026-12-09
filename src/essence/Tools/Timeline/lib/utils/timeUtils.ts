@@ -1,5 +1,6 @@
 import moment from 'moment'
 import type { TimeMode, TimeRange } from '../types'
+import type { Duration } from './duration'
 
 /**
  * Calculate the appropriate time step based on the time mode
@@ -359,6 +360,38 @@ const LABEL_FORMAT: Record<ListedUnit, string> = {
     month: 'YYYY-MM',
     day: 'YYYY-MM-DD',
     hour: 'YYYY-MM-DD HH:00',
+}
+
+/**
+ * The unit a continuous span's bounds are named in. A layer's cadence gives
+ * the finest unit it counts in, so `P16D` reads in days and `PT3H` in hours.
+ * Without one, the bounds give the finest unit either falls off the start of.
+ */
+function boundsUnit(start: Date, end: Date, interval?: Duration): ListedUnit {
+    if (interval) {
+        if (interval.hours || interval.minutes || interval.seconds)
+            return 'hour'
+        if (interval.days || interval.weeks) return 'day'
+        return interval.months ? 'month' : 'year'
+    }
+    const ends = [start, end]
+    if (ends.some((d) => d.getUTCHours() !== 0)) return 'hour'
+    if (ends.some((d) => d.getUTCDate() !== 1)) return 'day'
+    if (ends.some((d) => d.getUTCMonth() !== 0)) return 'month'
+    return 'year'
+}
+
+/**
+ * A continuous span's two bounds in UTC, both at the precision of the
+ * layer's cadence, or of the bounds themselves where it declares none.
+ */
+export function formatSpanBounds(
+    start: Date,
+    end: Date,
+    interval?: Duration
+): [string, string] {
+    const format = LABEL_FORMAT[boundsUnit(start, end, interval)]
+    return [moment.utc(start).format(format), moment.utc(end).format(format)]
 }
 
 /**
