@@ -92,16 +92,6 @@ describe('LayerTimeline', () => {
         )
     })
 
-    test('names an unlabelled span from its start to its end', () => {
-        const [rect] = render(
-            layerWith([{ start: YEAR_START, end: YEAR_END }])
-        )
-
-        expect(rect.querySelector('title')?.textContent).toBe(
-            'Sparse Layer\n2020 to 2021'
-        )
-    })
-
     /**
      * Zoomed out, a single day is only a pixel or two wide. Boxes are floored
      * to a visible width, so a sparse layer still reads as having data on

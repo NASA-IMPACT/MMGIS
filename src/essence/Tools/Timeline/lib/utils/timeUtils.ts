@@ -365,7 +365,8 @@ const LABEL_FORMAT: Record<ListedUnit, string> = {
 /**
  * The unit a continuous span's bounds are named in. A layer's cadence gives
  * the finest unit it counts in, so `P16D` reads in days and `PT3H` in hours.
- * Without one, the bounds give the finest unit either falls off the start of.
+ * Without one, it is the finest unit at which either bound is off a whole
+ * period: a non-zero hour, then a day past the 1st, then a month past January.
  */
 function boundsUnit(start: Date, end: Date, interval?: Duration): ListedUnit {
     if (interval) {
