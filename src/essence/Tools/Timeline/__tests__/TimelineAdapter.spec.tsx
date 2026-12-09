@@ -463,6 +463,28 @@ describe('TimelineAdapter layer navigation', () => {
             document.querySelector('.timeline-info-tooltip-content')?.textContent
         ).toMatch(/layer/i)
     })
+
+    test('the help popover takes focus on open and hands it back on Escape', () => {
+        const infoButton = container.querySelector<HTMLButtonElement>(
+            '[aria-label="Timeline controls help"]'
+        )!
+        act(() => {
+            infoButton.focus()
+            infoButton.click()
+        })
+
+        const dialog = document.querySelector('.timeline-info-tooltip-portal')
+        expect(document.activeElement).toBe(dialog)
+
+        act(() => {
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape' })
+            )
+        })
+
+        expect(document.querySelector('.timeline-info-tooltip-portal')).toBeNull()
+        expect(document.activeElement).toBe(infoButton)
+    })
 })
 
 /**
