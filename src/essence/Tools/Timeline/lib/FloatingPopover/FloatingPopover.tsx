@@ -15,7 +15,7 @@ export interface FloatingPopoverProps {
     label?: string
     /**
      * Moves focus into the popover on open. Leave false for informational
-     * content, where taking focus off the trigger is disruptive.
+     * content that never needs to scroll.
      */
     autoFocus?: boolean
     children: React.ReactNode
@@ -126,6 +126,13 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
             if (!anchorRef.current || !popupRef.current) return
 
             const anchorRect = anchorRef.current.getBoundingClientRect()
+            // A top popover is no taller than the roomier side of its anchor,
+            // so it never covers the anchor. The consumer's CSS makes it scroll.
+            if (placement === 'top') {
+                const above = anchorRect.top - offset - 8
+                const below = window.innerHeight - anchorRect.bottom - offset - 8
+                popupRef.current.style.maxHeight = `${Math.max(0, above, below)}px`
+            }
             const popupRect = popupRef.current.getBoundingClientRect()
 
             let top = 0
@@ -218,8 +225,9 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
                 zIndex: 999999,
                 top: `${pos.top}px`,
                 left: `${pos.left}px`,
-                // visibility hidden on first render if pos is 0,0 to prevent flicker in top left
-                visibility: pos.top === 0 && pos.left === 0 ? 'hidden' : 'visible'
+                // Transparent, not hidden, until positioned: a hidden element
+                // can't take focus.
+                opacity: pos.top === 0 && pos.left === 0 ? 0 : 1
             }}
         >
             {children}

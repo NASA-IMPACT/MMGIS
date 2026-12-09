@@ -471,11 +471,19 @@
     border-radius: 8px;
     box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
     padding: 12px 16px;
+    box-sizing: border-box;
     width: 280px;
+    /* FloatingPopover caps the height; the content scrolls within it. */
+    overflow-y: auto;
     z-index: 999999;
     animation: tooltipFadeIn 0.15s ease;
-    pointer-events: none;
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
+}
+
+/* Focused only so the keyboard can scroll it, so it shows no ring. The
+   doubled class outranks the theme's [tabindex]:focus outline. */
+.floating-popover-portal.timeline-info-tooltip-portal:focus {
+    outline: none;
 }
 
 @keyframes tooltipFadeIn {
