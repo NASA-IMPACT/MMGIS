@@ -463,6 +463,22 @@ describe('TimelineAdapter layer navigation', () => {
             document.querySelector('.timeline-info-tooltip-content')?.textContent
         ).toMatch(/layer/i)
     })
+
+    test('the help popover lists the controls as five numbered items', () => {
+        act(() => {
+            container
+                .querySelector<HTMLButtonElement>(
+                    '[aria-label="Timeline controls help"]'
+                )!
+                .click()
+        })
+
+        const content = document.querySelector('.timeline-info-tooltip-content')
+        expect(content?.querySelector('strong')?.textContent).toBe(
+            'Timeline Controls'
+        )
+        expect(content?.querySelectorAll('ol > li')).toHaveLength(5)
+    })
 })
 
 /**

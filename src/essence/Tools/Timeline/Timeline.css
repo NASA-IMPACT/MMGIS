@@ -471,7 +471,7 @@
     border-radius: 8px;
     box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
     padding: 12px 16px;
-    width: 280px;
+    width: 340px;
     z-index: 999999;
     animation: tooltipFadeIn 0.15s ease;
     pointer-events: none;
@@ -505,11 +505,25 @@
     margin-bottom: 8px;
 }
 
-.timeline-info-tooltip-content p {
+.timeline-info-tooltip-content ol {
     margin: 0;
+    padding-left: 18px;
     font-size: 12px;
     line-height: 1.5;
+}
+
+/* Set on the item rather than the list: a global li colour would otherwise
+   win over the inherited one. */
+.timeline-info-tooltip-content li {
     color: var(--theme-color-base-light, #a9aeb1);
+}
+
+.timeline-info-tooltip-content li + li {
+    margin-top: 6px;
+}
+
+.timeline-info-tooltip-content b {
+    color: var(--theme-color-base-lighter, #dfe1e2);
 }
 
 /* Responsive adjustments */

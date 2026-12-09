@@ -891,7 +891,37 @@ export const TimelineAdapter: React.FC = () => {
             >
                 <div className="timeline-info-tooltip-content">
                     <strong>Timeline Controls</strong>
-                    <p>Scroll or use the zoom controls to change the span shown • Drag scrubber to change time • Click to jump • Hover a layer to step through its dates or frame it</p>
+                    <ol>
+                        <li>
+                            Scroll or use the zoom controls (− / +) to adjust
+                            the time span. Click and drag on the timeline to
+                            move forward / back.
+                        </li>
+                        <li>
+                            Click and drag the scrubber or click along the
+                            timeline to change the time. The date picker (left
+                            calendar icon) may also be used.
+                        </li>
+                        <li>
+                            The auto-fit setting (top right, next to zoom)
+                            frames the timeline to the visible layers' dates.
+                            It is on by default; click to turn it off. The
+                            button beside it fits once without staying on.
+                        </li>
+                        <li>
+                            Click the forward / back buttons to jump through
+                            the timeline by the interval chosen in the selector
+                            beside them (hour, day, month or year).
+                        </li>
+                        <li>
+                            Hover over a layer name (left) to show{' '}
+                            <b>layer-specific timeline controls</b> to the
+                            right of the name. Use them to jump to that layer's
+                            first, previous, next or last date. Click a layer's
+                            auto-fit icon (left of the layer name) to frame the
+                            timeline to that layer's temporal extent.
+                        </li>
+                    </ol>
                 </div>
             </FloatingPopover>
         </div>
