@@ -3,17 +3,10 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { FloatingPopover } from '../lib/FloatingPopover'
 
-/**
- * A top popover is capped to whichever side of its anchor has more room, so
- * tall content scrolls inside it rather than being pushed over the anchor.
- * Other placements are left uncapped.
- */
-
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true
 
 const INNER_HEIGHT = 700
-const OFFSET = 8
 
 const Harness: React.FC<{
     placement: 'top' | 'bottom'
@@ -42,7 +35,7 @@ const Harness: React.FC<{
                 anchorRef={anchorRef}
                 isOpen
                 placement={placement}
-                offset={OFFSET}
+                offset={8}
             >
                 <p>Help</p>
             </FloatingPopover>
@@ -70,29 +63,19 @@ describe('FloatingPopover height cap', () => {
     const popover = () =>
         document.querySelector<HTMLElement>('.floating-popover-portal')!
 
-    test('a top popover low on the screen is capped to the room above', () => {
-        act(() => {
-            root.render(<Harness placement="top" anchorTop={400} />)
-        })
-
-        expect(popover().style.maxHeight).toBe(`${400 - OFFSET - 8}px`)
-    })
-
-    test('a top popover high on the screen is capped to the room below', () => {
-        act(() => {
-            root.render(<Harness placement="top" anchorTop={60} />)
-        })
-
-        expect(popover().style.maxHeight).toBe(
-            `${INNER_HEIGHT - 84 - OFFSET - 8}px`
-        )
-    })
-
-    test('a bottom popover is not capped', () => {
-        act(() => {
-            root.render(<Harness placement="bottom" anchorTop={400} />)
-        })
-
-        expect(popover().style.maxHeight).toBe('')
-    })
+    test.each([
+        ['top', 400, '384px'], // more room above
+        ['top', 60, '600px'], // more room below
+        ['bottom', 400, ''], // other placements are uncapped
+    ] as const)(
+        '%s popover anchored at %i caps its height to "%s"',
+        (placement, anchorTop, expected) => {
+            act(() => {
+                root.render(
+                    <Harness placement={placement} anchorTop={anchorTop} />
+                )
+            })
+            expect(popover().style.maxHeight).toBe(expected)
+        }
+    )
 })

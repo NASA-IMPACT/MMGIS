@@ -888,8 +888,7 @@ export const TimelineAdapter: React.FC = () => {
                 offset={8}
                 className="timeline-info-tooltip-portal"
                 label="Timeline controls"
-                // Focus moves onto the popover so the keyboard can scroll the
-                // list when it is taller than the room beside the button.
+                // Focused so the keyboard can scroll the list.
                 autoFocus
             >
                 <div className="timeline-info-tooltip-content">

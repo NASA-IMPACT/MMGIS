@@ -480,10 +480,8 @@
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
 }
 
-/* The popover takes focus on open so the keyboard can scroll it. It is a
-   container rather than a control, so it shows no focus ring; the brand
-   themes' global `[tabindex]:focus` ring would otherwise outline it on every
-   click. */
+/* Focused only so the keyboard can scroll it, so it shows no ring. The
+   doubled class outranks the theme's [tabindex]:focus outline. */
 .floating-popover-portal.timeline-info-tooltip-portal:focus {
     outline: none;
 }
