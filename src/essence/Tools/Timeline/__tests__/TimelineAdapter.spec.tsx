@@ -33,6 +33,7 @@ const END = '2024-12-31T00:00:00Z'
 const CURRENT = '2024-06-15T00:00:00Z'
 
 type Emit = { event: string; payload?: unknown }
+type TimePayload = { startTime: string; endTime: string; currentTime: string }
 
 describe('TimelineAdapter compare hand-off', () => {
     let container: HTMLElement
@@ -107,10 +108,31 @@ describe('TimelineAdapter compare hand-off', () => {
 
     // The window ends in 2024 while the clock reads 2026, as it does once the
     // load-time end has been passed.
-    test('Today widens the window out to the current minute', () => {
+    test('Today is disabled while the current minute is outside the window', async () => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-09-23T10:15:42Z'))
         try {
+            // Re-rendered against the faked clock.
+            await act(async () => {
+                root.render(<TimelineAdapter key="later" />)
+            })
+            const today = container.querySelector<HTMLButtonElement>(
+                '.today-button'
+            )!
+            expect(today.disabled).toBe(true)
+            expect(timeRequests()).toHaveLength(0)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    test('Today moves to the current minute inside the window', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2024-09-23T10:15:42Z'))
+        try {
+            await act(async () => {
+                root.render(<TimelineAdapter key="later" />)
+            })
             const today = container.querySelector<HTMLButtonElement>(
                 '.today-button'
             )!
@@ -123,8 +145,8 @@ describe('TimelineAdapter compare hand-off', () => {
             const requests = timeRequests()
             expect(requests[requests.length - 1]?.payload).toEqual({
                 startTime: new Date(START).toISOString(),
-                endTime: '2026-09-23T10:15:00.000Z',
-                currentTime: '2026-09-23T10:15:00.000Z',
+                endTime: new Date(END).toISOString(),
+                currentTime: '2024-09-23T10:15:00.000Z',
             })
         } finally {
             vi.useRealTimers()
@@ -319,6 +341,22 @@ const installSparseApi = (
     }
 }
 
+/**
+ * Core commits the seeded window from outside the plugin, as another plugin
+ * or core's own controls may. The layer set is unchanged, so the window stays
+ * where core put it until a layer is next shown or hidden.
+ */
+const narrowToSeed = async (listeners: Record<string, Listener>) => {
+    await act(async () => {
+        listeners['time:changed']({
+            startTime: START,
+            endTime: END,
+            currentTime: CURRENT,
+        })
+    })
+    await act(async () => {})
+}
+
 const autoFitToggle = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>(
         '[aria-label="Auto-fit to visible layers"]'
@@ -328,6 +366,8 @@ describe('TimelineAdapter layer navigation', () => {
     let container: HTMLElement
     let root: Root
     let emits: Emit[]
+    let listeners: Record<string, Listener>
+    let revealRequests: Emit[]
     let originalResizeObserver: unknown
 
     beforeEach(async () => {
@@ -337,13 +377,13 @@ describe('TimelineAdapter layer navigation', () => {
         ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
             NoopResizeObserver
 
-        // Auto-fit is armed at load, and the sparse layer's dates straddle
-        // the seeded window, so with the layer visible from the start the
-        // fit would open the window onto those dates before any row control
-        // could. The layer is revealed only once auto-fit is disarmed, which
-        // leaves the seeded window for a control to reach past.
+        // The global window follows the visible layers, so revealing the
+        // sparse layer sets it to the layer's dates, which straddle the
+        // seeded window. Core then narrows it back to the seeded window from
+        // outside, which leaves dates past it for a row control to reach.
+        // Auto-fit is disarmed first, so the view stays on the whole window.
         const visible = { sparse: false, basemap: true }
-        const listeners: Record<string, Listener> = {}
+        listeners = {}
         installSparseApi(emits, visible, listeners)
 
         container = document.createElement('div')
@@ -364,6 +404,10 @@ describe('TimelineAdapter layer navigation', () => {
             listeners['layer:visibilityChange']()
         })
         await act(async () => {})
+
+        revealRequests = emits.filter((e) => e.event === 'time:changeRequested')
+        await narrowToSeed(listeners)
+        emits.length = 0
     })
 
     afterEach(() => {
@@ -389,11 +433,16 @@ describe('TimelineAdapter layer navigation', () => {
         ).toBeNull()
     })
 
-    test('with auto-fit disarmed, a layer revealed beyond the window leaves it be', () => {
+    test('with auto-fit disarmed, a layer revealed past the window still sets the window to it', () => {
         expect(autoFitToggle(container)!.getAttribute('aria-pressed')).toBe(
             'false'
         )
-        expect(requests()).toHaveLength(0)
+        expect(revealRequests).toHaveLength(1)
+        expect(revealRequests[0].payload).toEqual({
+            startTime: BEFORE_WINDOW,
+            endTime: PAST_WINDOW_MONTH_END,
+            currentTime: new Date(CURRENT).toISOString(),
+        })
     })
 
     test('a target inside the window commits it and leaves the window be', () => {
@@ -524,8 +573,9 @@ describe('TimelineAdapter following the scrubber', () => {
         ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
             NoopResizeObserver
 
-        // The sparse layer is revealed only once auto-fit is disarmed, as in
-        // the layer navigation cases, so the seeded window holds.
+        // The sparse layer is revealed once auto-fit is disarmed, and core
+        // then narrows the window back to the seeded one, as in the layer
+        // navigation cases.
         const visible = { sparse: false, basemap: true }
         listeners = {}
         installSparseApi(emits, visible, listeners)
@@ -546,6 +596,8 @@ describe('TimelineAdapter following the scrubber', () => {
             listeners['layer:visibilityChange']()
         })
         await act(async () => {})
+        await narrowToSeed(listeners)
+        emits.length = 0
 
         // Three halvings about the scrubber: about six weeks, around mid-June.
         for (let i = 0; i < 3; i++) {
@@ -789,6 +841,90 @@ describe('TimelineAdapter zoom wiring', () => {
 })
 
 /**
+ * The global window follows the visible layers: it is set to the span of
+ * their own dates whenever one is shown or hidden, and the jump buttons land
+ * on the first and last of those dates rather than on the window's edges.
+ */
+describe('TimelineAdapter window following the layers', () => {
+    let container: HTMLElement
+    let root: Root
+    let emits: Emit[]
+    let listeners: Record<string, Listener>
+    let visible: Record<string, boolean>
+    let originalResizeObserver: unknown
+
+    beforeEach(async () => {
+        emits = []
+        originalResizeObserver = (globalThis as { ResizeObserver?: unknown })
+            .ResizeObserver
+        ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
+            NoopResizeObserver
+        visible = { sparse: true, short: false, basemap: true }
+        listeners = {}
+        installSparseApi(emits, visible, listeners)
+
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+        await act(async () => {
+            root.render(<TimelineAdapter />)
+        })
+        await act(async () => {})
+    })
+
+    afterEach(() => {
+        act(() => root.unmount())
+        container.remove()
+        delete (window as { mmgisAPI?: unknown }).mmgisAPI
+        ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
+            originalResizeObserver
+    })
+
+    const requests = () => emits.filter((e) => e.event === 'time:changeRequested')
+    const last = () => requests()[requests().length - 1].payload as TimePayload
+    const button = (label: string) =>
+        container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+
+    const showOnly = async (next: Record<string, boolean>) => {
+        Object.assign(visible, next)
+        await act(async () => {
+            listeners['layer:visibilityChange']()
+        })
+        await act(async () => {})
+    }
+
+    test('jumps to the first and last dates the layers hold data at', () => {
+        // The window closes on the whole of the last stop's month, past the
+        // stop itself, so the end button lands inside the window, not on it.
+        expect(last().endTime).toBe(PAST_WINDOW_MONTH_END)
+
+        act(() => button('Go to end').click())
+        expect(last().currentTime).toBe(PAST_WINDOW)
+
+        act(() => button('Go to start').click())
+        expect(last().currentTime).toBe(BEFORE_WINDOW)
+    })
+
+    test('contracts onto the layers that remain, clamping the current time into it', async () => {
+        await showOnly({ sparse: false, short: true })
+
+        expect(last()).toEqual({
+            startTime: '2024-05-01T00:00:00.000Z',
+            endTime: '2024-05-04T00:00:00.000Z',
+            currentTime: '2024-05-04T00:00:00.000Z',
+        })
+    })
+
+    test('keeps its bounds once no time-enabled layer is left', async () => {
+        const held = requests().length
+
+        await showOnly({ sparse: false })
+
+        expect(requests()).toHaveLength(held)
+    })
+})
+
+/**
  * Until core answers, the adapter holds a placeholder window. The zoom state
  * exists from the first render, so it meets that placeholder before it meets
  * the seeded window; neither the view nor any commit may be derived from it.
@@ -968,7 +1104,20 @@ describe('TimelineAdapter zoom before and at the seed', () => {
 
         expect(container.querySelector('.timeline-loading')).toBeNull()
         expect(slider()!.getAttribute('aria-valuetext')).toBe('2 months')
-        expect(requests()).toHaveLength(0)
+        // The window is set to the layer, grown about its centre to the
+        // monthly floor, so the view can open as far as the floor allows.
+        expect(requests()).toHaveLength(1)
+        const { startTime, endTime } = requests()[0].payload as TimePayload
+        expect(new Date(endTime).getTime() - new Date(startTime).getTime()).toBe(
+            62 * 86400000
+        )
+        expect(
+            (new Date(startTime).getTime() + new Date(endTime).getTime()) / 2
+        ).toBe(
+            (Date.parse('2024-05-01T00:00:00Z') +
+                Date.parse('2024-05-04T00:00:00Z')) /
+                2
+        )
     })
 })
 
@@ -1056,10 +1205,12 @@ describe('TimelineAdapter open-ended layer time', () => {
                 .click()
         })
 
-        expect(requests()).toHaveLength(1)
-        expect(requests()[0].payload).toEqual({
-            startTime: new Date(START).toISOString(),
-            endTime: new Date(END).toISOString(),
+        // The first request sets the window to the layer's own dates on
+        // load; the press commits inside that window.
+        expect(requests()).toHaveLength(2)
+        expect(requests()[1].payload).toEqual({
+            startTime: AUTHORED_START,
+            endTime: FLOORED_END,
             currentTime: FLOORED_END,
         })
     })

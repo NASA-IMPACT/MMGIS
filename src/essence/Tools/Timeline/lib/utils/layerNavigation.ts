@@ -197,6 +197,26 @@ export function drawnExtent(nav: LayerNavigation): { start: Date; end: Date } {
 }
 
 /**
+ * The first and last instants any of the layers given holds data at: the
+ * earliest start and the latest end a layer names itself, its first and last
+ * stop when it is sparse. Either side is null when no layer names it, since a
+ * bound completed from the timeline's window says nothing about the data.
+ */
+export function dataBounds(navs: (LayerNavigation | null | undefined)[]): {
+    first: Date | null
+    last: Date | null
+} {
+    let first: Date | null = null
+    let last: Date | null = null
+    navs.forEach((nav) => {
+        if (!nav) return
+        if (nav.hasOwnStart && (!first || nav.start < first)) first = nav.start
+        if (nav.hasOwnEnd && (!last || nav.end > last)) last = nav.end
+    })
+    return { first, last }
+}
+
+/**
  * The sparse half of `navigateLayer`. Moving lands on the nearest stop the
  * other side of the current time, however far away, so one press reaches data
  * sitting months from the timeline. Comparisons are strict, so a press from an

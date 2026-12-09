@@ -44,11 +44,12 @@ export interface UseTimelineZoomOptions {
      */
     granularity: TimeMode
     /**
-     * Asks for the global window to be opened to the span given. Called only
-     * when a fit reaches data outside the current window, and only ever
-     * outward. The hook knows nothing about the message bus.
+     * Asks for the global window to be set to the span given: the span the
+     * visible layers' own bounds cover, whenever that set of bounds changes,
+     * or a span opened out to reach a layer framed on demand. The hook knows
+     * nothing about the message bus.
      */
-    onBoundsWiden: (start: Date, end: Date) => void
+    onBoundsChange: (start: Date, end: Date) => void
 }
 
 export interface TimelineZoom {
@@ -95,21 +96,14 @@ export interface TimelineZoom {
  * A sparse layer's bounds are the boxes its periods draw, not its outermost
  * stops: a stop opens its box, so a view ending at the last stop would leave
  * a month's or year's box off the right of the chart. Those boxes are a fixed
- * function of the layer's own list and never of the global window, so a widen
- * to them is a fixed point: the refetch that follows finds the same span.
+ * function of the layer's own list and never of the global window, so a
+ * window set to them is a fixed point: the refetch that follows finds the
+ * same span.
  *
  * A borrowed bound is the global window's own edge, so a union reading one
  * reaches that edge, and the fit opens the view out to the whole window and
  * hides the layer's real extent — the one thing a fit exists to show. Leaving
  * borrowed sides out is what makes a fit frame data.
- *
- * It is not what makes a fit terminate. A borrowed bound can equal the window
- * edge but never exceed it, and a widen goes only to the unpadded union on a
- * strict excess, so even a union reading borrowed bounds would widen once and
- * settle; the refetch a widen causes also leaves the signature unchanged, so
- * nothing would refire it. Were a widen ever padded, a borrowed bound would
- * follow the padding outward on each refetch, and this cut would then also be
- * what stopped a fit chasing its own widening.
  */
 const ownExtent = (layer: LayerTimeData): ViewWindow | null => {
     const nav = layer.navigation
@@ -123,6 +117,56 @@ const ownExtent = (layer: LayerTimeData): ViewWindow | null => {
 }
 
 /**
+ * The global window the visible layers call for: from the earliest bound a
+ * layer names itself to the latest, or null when no layer names one, which
+ * leaves the window as it stands.
+ *
+ * Borrowed bounds are left out, as for `ownExtent`: a borrowed bound is the
+ * window's own edge, and counting it would hold the window open for good. A
+ * side no layer names keeps the edge the window holds, opened as far as the
+ * other side's bound where that lies past it. Where the bounds the layers
+ * name leave no span between them, the window only opens to take them in.
+ * A span shorter than the zoom floor is grown about its centre to the floor,
+ * so the view can always open as far as the floor allows.
+ *
+ * The span is unpadded and read from each layer's drawn boxes, so it is a
+ * fixed function of the layers' own bounds: the refetch a change to the
+ * window causes finds the same span, and asks for nothing further.
+ */
+const layersWindow = (
+    layers: LayerTimeData[],
+    held: ViewWindow,
+    minMs: number
+): ViewWindow | null => {
+    let ownStart = Infinity
+    let ownEnd = -Infinity
+    for (const layer of layers) {
+        const nav = layer.navigation
+        if (!nav) continue
+        const drawn = drawnExtent(nav)
+        if (nav.hasOwnStart) ownStart = Math.min(ownStart, drawn.start.getTime())
+        if (nav.hasOwnEnd) ownEnd = Math.max(ownEnd, drawn.end.getTime())
+    }
+    const hasStart = ownStart !== Infinity
+    const hasEnd = ownEnd !== -Infinity
+    if (!hasStart && !hasEnd) return null
+
+    const heldStart = held.start.getTime()
+    const heldEnd = held.end.getTime()
+    let start = hasStart ? ownStart : Math.min(heldStart, ownEnd)
+    let end = hasEnd ? ownEnd : Math.max(heldEnd, ownStart)
+    if (start >= end) {
+        start = Math.min(heldStart, start)
+        end = Math.max(heldEnd, end)
+    }
+    if (end - start < minMs) {
+        start = Math.round((start + end) / 2 - minMs / 2)
+        end = start + minMs
+    }
+    return { start: new Date(start), end: new Date(end) }
+}
+
+/**
  * What an automatic refit keys on: each visible layer's own bounds, quantised
  * to the displayed unit.
  *
@@ -133,7 +177,7 @@ const ownExtent = (layer: LayerTimeData): ViewWindow | null => {
  *
  * Keying on a signature rather than on the `layers` array identity matters for
  * the same reason: the layer fetch re-runs on every change to the global
- * window, including the plugin's own widen.
+ * window, including the window changes the plugin asks for itself.
  */
 const layersSignature = (
     layers: LayerTimeData[],
@@ -173,7 +217,7 @@ export function useTimelineZoom({
     layers,
     currentTime,
     granularity,
-    onBoundsWiden,
+    onBoundsChange,
 }: UseTimelineZoomOptions): TimelineZoom {
     const minMs = useMemo(() => minViewDuration(granularity), [granularity])
 
@@ -184,25 +228,34 @@ export function useTimelineZoom({
     const [autoFit, setAutoFit] = useState(true)
 
     /**
-     * A widen this hook has asked for and core has not yet committed. The span
-     * the view may occupy is the global window opened out to it, so a fit that
-     * reaches outside the window is in range from the render it lands in, and
-     * the slider and buttons read against the span the fit was made for rather
-     * than the one core still holds. Cleared once the window covers it, so a
-     * later narrowing by core is not masked.
+     * A window this hook has asked for and core has not yet committed, with
+     * the window held when it was asked for. Until the held window moves, the
+     * span the view may occupy is the one asked for, so a fit made for it is
+     * in range from the render it lands in, and the slider and buttons read
+     * against the span the fit was made for rather than the one core still
+     * holds. Any move of the held window supersedes it: that is core's
+     * commit, of this request or of another, and is not masked.
      */
-    const [widened, setWidened] = useState<ViewWindow | null>(null)
+    const [pending, setPending] = useState<{
+        window: ViewWindow
+        fromStartMs: number
+        fromEndMs: number
+    } | null>(null)
 
     // The global window is tracked by value, not by the identity of the object
     // carrying it: the parent may rebuild an unchanged window as a fresh
     // object on any render, and that is not a change to the span.
     const boundsStartMs = bounds.start.getTime()
     const boundsEndMs = bounds.end.getTime()
-    const effectiveStartMs = widened
-        ? Math.min(boundsStartMs, widened.start.getTime())
+    const pendingHeld =
+        pending !== null &&
+        pending.fromStartMs === boundsStartMs &&
+        pending.fromEndMs === boundsEndMs
+    const effectiveStartMs = pendingHeld
+        ? pending.window.start.getTime()
         : boundsStartMs
-    const effectiveEndMs = widened
-        ? Math.max(boundsEndMs, widened.end.getTime())
+    const effectiveEndMs = pendingHeld
+        ? pending.window.end.getTime()
         : boundsEndMs
     const effectiveBounds = useMemo<ViewWindow>(
         () => ({ start: new Date(effectiveStartMs), end: new Date(effectiveEndMs) }),
@@ -210,12 +263,8 @@ export function useTimelineZoom({
     )
 
     useEffect(() => {
-        if (!widened) return
-        const covered =
-            boundsStartMs <= widened.start.getTime() &&
-            boundsEndMs >= widened.end.getTime()
-        if (covered) setWidened(null)
-    }, [boundsStartMs, boundsEndMs, widened])
+        if (pending && !pendingHeld) setPending(null)
+    }, [pending, pendingHeld])
 
     // The span can move under the view — core commits a window, or a fit opens
     // one out — so the view is brought back into range as part of the render
@@ -230,17 +279,23 @@ export function useTimelineZoom({
     // Read by callbacks and updaters that must not be rebuilt on every
     // scrubber frame or every echo of the window from core.
     const boundsRef = useRef(effectiveBounds)
+    // The window core holds, without any pending request laid over it: what
+    // a request is recorded against.
+    const committedRef = useRef(bounds)
     const currentTimeRef = useRef(currentTime)
-    const widenRef = useRef(onBoundsWiden)
+    const boundsChangeRef = useRef(onBoundsChange)
     useEffect(() => {
         boundsRef.current = effectiveBounds
     }, [effectiveBounds])
     useEffect(() => {
+        committedRef.current = bounds
+    }, [bounds])
+    useEffect(() => {
         currentTimeRef.current = currentTime
     }, [currentTime])
     useEffect(() => {
-        widenRef.current = onBoundsWiden
-    }, [onBoundsWiden])
+        boundsChangeRef.current = onBoundsChange
+    }, [onBoundsChange])
 
     // The view as the actions see it. Written by every commit as well as
     // synced from state, so two presses landing in one batch each act on the
@@ -254,9 +309,9 @@ export function useTimelineZoom({
     // Every action that moves the view ends here; the reconciliation above
     // is the one other writer, and the ref catches up with it in the effect
     // above. Not clamped: a fit's window can lie in a span the render has
-    // yet to see, since the widen it made lands in the same render as the
-    // window, and the reconciliation brings any window into range as part
-    // of the render that sees it.
+    // yet to see, since the window change it asked for lands in the same
+    // render as the window, and the reconciliation brings any window into
+    // range as part of the render that sees it.
     const commit = useCallback((next: ViewWindow) => {
         if (sameWindow(viewRef.current, next)) return
         viewRef.current = next
@@ -318,18 +373,36 @@ export function useTimelineZoom({
     )
 
     /**
-     * Frames the extents given, opening the global window first when they
-     * reach outside it. Widening follows the per-layer navigation controls,
-     * which already open the window to reach data beyond it; the consequence
-     * is that the window ratchets outward across a session, since hiding a
-     * layer narrows the view without shrinking the window back.
-     *
-     * A widen goes to the unpadded union, only on a strict excess, and never
-     * shrinks the window. That is what makes a fit terminate: the refetch a
-     * widen causes completes each borrowed bound to the widened edge exactly,
-     * which is no excess, so a second pass has nothing left to widen to. What
-     * makes a fit meaningful is the union reading own bounds only, which is
-     * `ownExtent`'s concern.
+     * Asks for the global window to be set to `target`, unless it is the
+     * window already held. The request is held as pending against the window
+     * it was made from, so the view can be placed in it before core commits.
+     */
+    const requestBounds = useCallback((target: ViewWindow) => {
+        if (sameWindow(boundsRef.current, target)) return
+        const committed = committedRef.current
+        setPending({
+            window: target,
+            fromStartMs: committed.start.getTime(),
+            fromEndMs: committed.end.getTime(),
+        })
+        boundsChangeRef.current(target.start, target.end)
+    }, [])
+
+    /** Frames the extents given within `within`, in transition. */
+    const frame = useCallback(
+        (extents: ViewWindow[], within: ViewWindow) => {
+            const fitted = fitWindow(extents, within, minMs, PAD_FRACTION)
+            if (!fitted) return
+            transition.animateTo(viewRef.current, fitted)
+        },
+        [transition, minMs]
+    )
+
+    /**
+     * Frames the extents given on demand, opening the global window first
+     * when they reach outside it, to the unpadded union and only on the side
+     * they pass it. It never shrinks the window: a press frames what it is
+     * pointed at, and the window is the visible layers' to set.
      */
     const applyFit = useCallback(
         (extents: ViewWindow[]) => {
@@ -342,24 +415,15 @@ export function useTimelineZoom({
                 unionStart = Math.min(unionStart, extent.start.getTime())
                 unionEnd = Math.max(unionEnd, extent.end.getTime())
             }
-
-            const widenStart = unionStart < held.start.getTime()
-            const widenEnd = unionEnd > held.end.getTime()
             const target: ViewWindow = {
-                start: widenStart ? new Date(unionStart) : held.start,
-                end: widenEnd ? new Date(unionEnd) : held.end,
+                start: new Date(Math.min(unionStart, held.start.getTime())),
+                end: new Date(Math.max(unionEnd, held.end.getTime())),
             }
 
-            if (widenStart || widenEnd) {
-                setWidened(target)
-                widenRef.current(target.start, target.end)
-            }
-
-            const fitted = fitWindow(extents, target, minMs, PAD_FRACTION)
-            if (!fitted) return
-            transition.animateTo(viewRef.current, fitted)
+            requestBounds(target)
+            frame(extents, target)
         },
-        [transition, minMs]
+        [requestBounds, frame]
     )
 
     const ownExtents = useMemo(
@@ -375,17 +439,36 @@ export function useTimelineZoom({
         [layers, granularity]
     )
 
-    // The signature the view was last fitted to. Null arms an immediate refit.
+    // The signature the global window was last set from, and the one the
+    // view was last fitted to. Null in the second arms an immediate refit.
+    const windowSignatureRef = useRef<string | null>(null)
     const fittedSignatureRef = useRef<string | null>(null)
 
     // Re-runs whenever the layer array is rebuilt, which the fetch does on
-    // every window change; the signature check is what makes those no-ops.
+    // every window change; the signature checks are what make those no-ops.
+    //
+    // The global window follows the visible layers whether auto-fit is armed
+    // or not: it expands to a layer that reaches past it and contracts once
+    // the layer holding an edge is gone. Auto-fit decides only whether the
+    // view is reframed. A layer set naming no bounds of its own leaves the
+    // window where the last one put it. Navigating a layer past the window
+    // opens it until the layer set next changes.
     useEffect(() => {
+        let within = boundsRef.current
+        if (windowSignatureRef.current !== signature) {
+            windowSignatureRef.current = signature
+            const target = layersWindow(layers, within, minMs)
+            if (target) {
+                requestBounds(target)
+                within = target
+            }
+        }
+
         if (!autoFit) return
         if (fittedSignatureRef.current === signature) return
         fittedSignatureRef.current = signature
-        applyFit(ownExtents)
-    }, [autoFit, signature, applyFit, ownExtents])
+        frame(ownExtents, within)
+    }, [autoFit, signature, layers, minMs, requestBounds, frame, ownExtents])
 
     const fitToLayers = useCallback(() => {
         fittedSignatureRef.current = signature
@@ -435,7 +518,7 @@ export function useTimelineZoom({
     //
     // Auto-fit stays armed through a pan. The refit it arms keys on the
     // layers' own bounds, which a reveal does not touch, and the refetch a
-    // widen causes leaves them as they were, so the view stays on the
+    // window change causes leaves them as they were, so the view stays on the
     // revealed instant until the layer set itself changes.
     useEffect(() => {
         const at = pendingRevealRef.current

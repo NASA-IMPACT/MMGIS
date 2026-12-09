@@ -37,6 +37,7 @@ import {
     resolveLayerTimeRanges,
 } from './lib/utils/timeUtils'
 import {
+    dataBounds,
     resolveLayerNavigation,
     revealEnd,
     revealStart,
@@ -192,13 +193,12 @@ export const TimelineAdapter: React.FC = () => {
     )
 
     /**
-     * Opens the global window to the span a fit needs, leaving the scrubber
-     * where it is. Widening only adds reachable instants, so the current time
-     * never needs reclamping on this path.
+     * Sets the global window to the span the zoom asks for, bringing the
+     * current time inside it where the window has contracted past it.
      */
-    const handleBoundsWiden = useCallback(
+    const handleBoundsChange = useCallback(
         (start: Date, end: Date) => {
-            requestTime(start, end, currentTimeRef.current)
+            requestTime(start, end, clampDate(currentTimeRef.current, start, end))
         },
         [requestTime]
     )
@@ -218,7 +218,7 @@ export const TimelineAdapter: React.FC = () => {
         // how the placeholder view is clamped, and that view is reopened
         // onto the whole window once core has answered.
         granularity: configuredGranularity ?? 'DAY',
-        onBoundsWiden: handleBoundsWiden,
+        onBoundsChange: handleBoundsChange,
     })
 
     // Whether the chart is on screen, and whether it is kept off screen by the
@@ -668,27 +668,27 @@ export const TimelineAdapter: React.FC = () => {
         commitAndReveal(stepTime(currentTimeRef.current, timeMode, -1))
     }, [timeMode, commitAndReveal])
 
-    const handleGoToStart = useCallback(() => {
-        commitAndReveal(startTimeRef.current)
-    }, [commitAndReveal])
-
-    const handleGoToEnd = useCallback(() => {
-        commitAndReveal(endTimeRef.current)
-    }, [commitAndReveal])
-
-    /**
-     * Moves to the current minute, widening the window to reach it. The
-     * window's end is commonly the load time, which the clock soon passes.
-     */
-    const handleToday = useCallback(
-        (now: Date) => {
-            const start = now < startTimeRef.current ? now : startTimeRef.current
-            const end = now > endTimeRef.current ? now : endTimeRef.current
-            requestTime(start, end, now)
-            revealTime(now)
-        },
-        [requestTime, revealTime]
+    // The visible layers' first and last data dates, which the jump buttons
+    // land on. Read from the layers rather than the window's edges, which
+    // match them only while nothing else has opened the window wider.
+    const layerData = useMemo(
+        () => dataBounds(layers.map((layer) => layer.navigation)),
+        [layers]
     )
+    const layerDataRef = useRef(layerData)
+    useEffect(() => {
+        layerDataRef.current = layerData
+    }, [layerData])
+
+    /** The first date any visible layer has data at, or the window's start. */
+    const handleGoToStart = useCallback(() => {
+        commitAndReveal(layerDataRef.current.first ?? startTimeRef.current)
+    }, [commitAndReveal])
+
+    /** The last date any visible layer has data at, or the window's end. */
+    const handleGoToEnd = useCallback(() => {
+        commitAndReveal(layerDataRef.current.last ?? endTimeRef.current)
+    }, [commitAndReveal])
 
     /** Playing from the end restarts at the beginning rather than stalling. */
     const handlePlayToggle = useCallback(() => {
@@ -761,7 +761,7 @@ export const TimelineAdapter: React.FC = () => {
                         timeMode="HOUR"
                         dateFormat="MMM D, YYYY · HH:mm [UTC]"
                         onDateChange={commitAndReveal}
-                        onTodayClick={handleToday}
+                        onTodayClick={commitAndReveal}
                         onCompareClick={handleCompareClick}
                     />
                 </div>
