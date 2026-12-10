@@ -168,7 +168,8 @@ export const FloatingPopover: React.FC<FloatingPopoverProps> = ({
             }
             if (top + popupRect.height > window.innerHeight - 8) {
                 if (placement === 'bottom') {
-                    top = anchorRect.top - popupRect.height - offset
+                    // Above the anchor, but never off the top of the screen.
+                    top = Math.max(8, anchorRect.top - popupRect.height - offset)
                 } else {
                     top = window.innerHeight - popupRect.height - 8
                 }
