@@ -218,7 +218,8 @@ export const setRescale = async (
     await refresh()
 }
 
-// Core restores whatever the layer was configured with; the panel re-reads it.
+// Asks core to restore the layer's configured colormap, then reloads the
+// panel so it shows the restored values.
 export const resetColormap = async (
     layerId: string,
     refresh: Refresh,

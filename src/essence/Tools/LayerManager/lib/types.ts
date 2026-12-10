@@ -17,7 +17,7 @@ export type CogData = {
   editable: boolean
   /** The ramp currently applied, including any `_r` suffix. */
   colormap: string
-  /** Whether the ramp or bounds have changed since load. */
+  /** True when the user has changed the ramp or range. */
   modified: boolean
 }
 

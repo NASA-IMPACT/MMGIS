@@ -30,9 +30,9 @@ export type ColorRampPickerProps = {
     units?: string | null
     onColormapChange?: (layerId: string, colormap: string) => void
     onRescaleChange?: (layerId: string, min: number, max: number) => void
-    /** Whether the ramp or bounds have changed since load; enables Reset. */
+    /** True when the user has changed the ramp or range. Enables Reset. */
     modified?: boolean
-    /** Restores the configured ramp and bounds. No handler, no Reset button. */
+    /** Restores the configured ramp and range. Reset is shown only if given. */
     onReset?: (layerId: string) => void
 }
 
