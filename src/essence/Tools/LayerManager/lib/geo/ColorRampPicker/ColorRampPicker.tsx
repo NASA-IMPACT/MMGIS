@@ -30,6 +30,10 @@ export type ColorRampPickerProps = {
     units?: string | null
     onColormapChange?: (layerId: string, colormap: string) => void
     onRescaleChange?: (layerId: string, min: number, max: number) => void
+    /** Whether the ramp or bounds have changed since load; enables Reset. */
+    modified?: boolean
+    /** Restores the configured ramp and bounds. No handler, no Reset button. */
+    onReset?: (layerId: string) => void
 }
 
 /**
@@ -48,6 +52,8 @@ export function ColorRampPicker({
     units,
     onColormapChange,
     onRescaleChange,
+    modified = false,
+    onReset,
 }: ColorRampPickerProps) {
     const headingId = useId()
     const listRef = useRef<HTMLDivElement | null>(null)
@@ -224,6 +230,18 @@ export function ColorRampPicker({
                     <i aria-hidden="true" className="mdi mdi-swap-horizontal mdi-14px" />
                     <span>Reverse</span>
                 </button>
+                {onReset && (
+                    <button
+                        type="button"
+                        className="blocks-color-ramp-picker__reverse"
+                        onClick={() => onReset(layerId)}
+                        disabled={!modified}
+                        title="Restore the configured ramp and range"
+                    >
+                        <i aria-hidden="true" className="mdi mdi-restore mdi-14px" />
+                        <span>Reset</span>
+                    </button>
+                )}
             </div>
 
             {rampsUnavailable ? (

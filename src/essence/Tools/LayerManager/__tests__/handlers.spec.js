@@ -7,6 +7,7 @@ import {
     setOpacity,
     setColormap,
     setRescale,
+    resetColormap,
     zoomToLayer,
     compareLayer,
     showAddLayer,
@@ -151,6 +152,16 @@ test.describe('handlers', () => {
         await setRescale('layerA', 0, 5, () => { refreshCalled = true })
         expect(emitCalls).toHaveLength(0)
         expect(refreshCalled).toBe(false)
+    })
+
+    test('resetColormap asks core to restore the layer, refreshing only if it did', async () => {
+        const refresh = vi.fn()
+        const { requests } = setupMock({ 'layers:resetColormap': true })
+        await resetColormap('layerA', refresh)
+        expect(requests).toEqual([{ name: 'layers:resetColormap', params: 'layerA' }])
+        setupMock({ 'layers:resetColormap': false })
+        await resetColormap('layerA', refresh)
+        expect(refresh).toHaveBeenCalledTimes(1)
     })
 
     test('a change against a core without the handler is not sent', async () => {

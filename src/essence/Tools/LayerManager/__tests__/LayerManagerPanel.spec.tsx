@@ -35,6 +35,7 @@ const editableCogLayer = (): Layer => ({
     cog: {
         editable: true,
         colormap: 'viridis',
+        modified: false,
     },
 })
 

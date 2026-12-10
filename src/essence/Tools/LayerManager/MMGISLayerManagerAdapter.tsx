@@ -13,6 +13,7 @@ import {
     setOpacity,
     setColormap,
     setRescale,
+    resetColormap,
     zoomToLayer,
     compareLayer,
     showAddLayer,
@@ -326,6 +327,7 @@ export function MMGISLayerManagerAdapter() {
             onOpacityChange={(id, op) => { report('setOpacity', setOpacity(id, op)) }}
             onColormapChange={(id, cm) => { report('setColormap', setColormap(id, cm, refresh)) }}
             onRescaleChange={(id, mn, mx) => { report('setRescale', setRescale(id, mn, mx, refresh)) }}
+            onColormapReset={(id) => { report('resetColormap', resetColormap(id, refresh)) }}
             onZoomToLayer={(id) => { report('zoomToLayer', zoomToLayer(id)) }}
             canZoomToLayer={canZoomToLayer}
             selectedTime={selectedTime}

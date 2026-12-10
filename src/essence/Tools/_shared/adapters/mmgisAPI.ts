@@ -256,11 +256,13 @@ export const mmgisSetLayerOrder = (order: string[]): Promise<boolean | null> => 
  * What a layer's COG colormap supports: `hasColormap` for whether there is a
  * ramp to draw a legend from, `canChangeColormap` for whether that ramp can be
  * changed (via `layers:updateConfig` + `layers:refresh`). An `image` layer
- * has the first without the second.
+ * has the first without the second. `colormapModified` says whether the
+ * ramp or bounds have changed since load.
  */
 export type CogCapabilities = {
     hasColormap: boolean
     canChangeColormap: boolean
+    colormapModified?: boolean
 }
 
 /**
@@ -557,6 +559,14 @@ export const mmgisSetLayerColormap = async (
         layerUUID: layerId,
         ...change,
     })) === true
+
+/**
+ * Put a layer's ramp and bounds back to its configured ones; core repaints
+ * it. False when the layer's colormap cannot change, or against a core
+ * without the handler.
+ */
+export const mmgisResetLayerColormap = async (layerId: string): Promise<boolean> =>
+    (await mmgisRequestIfProvided<boolean>('layers:resetColormap', layerId)) === true
 
 /**
  * Where the active mission's files are served from, e.g. `Missions/MSL/`.

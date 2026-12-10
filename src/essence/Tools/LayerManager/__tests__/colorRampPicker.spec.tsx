@@ -32,4 +32,20 @@ describe('ColorRampPicker', () => {
         expect(swatchOf(container, 'Naqfc pm25')).toMatch(/^linear-gradient\(to right, rgb\(0, 0, 0\)/)
         await unmount()
     })
+
+    test('Reset is enabled once the layer is modified, and asks for the reset', async () => {
+        const onReset = vi.fn()
+        const ui = (modified: boolean) => (
+            <ColorRampPicker layerId="a" colormap="viridis" min={0} max={1} modified={modified} onReset={onReset} />
+        )
+        const { container, rerender, unmount } = await mount(ui(false))
+        const reset = () =>
+            [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reset')!
+        expect(reset().disabled).toBe(true)
+
+        await rerender(ui(true))
+        reset().click()
+        expect(onReset).toHaveBeenCalledWith('a')
+        await unmount()
+    })
 })

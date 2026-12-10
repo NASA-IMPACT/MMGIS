@@ -43,6 +43,7 @@ const buildCogData = (
     return {
         editable: capabilities.canChangeColormap === true,
         colormap,
+        modified: capabilities.colormapModified === true,
     }
 }
 

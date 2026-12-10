@@ -17,6 +17,8 @@ export type CogData = {
   editable: boolean
   /** The ramp currently applied, including any `_r` suffix. */
   colormap: string
+  /** Whether the ramp or bounds have changed since load. */
+  modified: boolean
 }
 
 export type ForecastRun = {
