@@ -56,6 +56,8 @@ export function ColorRampPicker({
     onReset,
 }: ColorRampPickerProps) {
     const headingId = useId()
+    const rangeHeadingId = useId()
+    const unitsId = useId()
     const listRef = useRef<HTMLDivElement | null>(null)
     const rangeRef = useRef<HTMLDivElement | null>(null)
     // A bound nobody declared seeds an empty field rather than the string
@@ -182,31 +184,54 @@ export function ColorRampPicker({
     ) => (
         <label className="blocks-color-ramp-picker__bound">
             <span className="blocks-color-ramp-picker__bound-label">{label}</span>
-            <span className="blocks-color-ramp-picker__bound-field">
-                <input
-                    type="number"
-                    className="blocks-color-ramp-picker__bound-input"
-                    value={value}
-                    onChange={onChange}
-                    onKeyDown={handleKeyDown}
-                />
-                {units && (
-                    <span className="blocks-color-ramp-picker__bound-units">{units}</span>
-                )}
-            </span>
+            <input
+                type="number"
+                className="blocks-color-ramp-picker__bound-input"
+                value={value}
+                onChange={onChange}
+                onKeyDown={handleKeyDown}
+                aria-describedby={units ? unitsId : undefined}
+            />
         </label>
     )
 
     return (
         <div className="blocks-color-ramp-picker">
+            <div className="blocks-color-ramp-picker__heading-row">
+                <span className="blocks-color-ramp-picker__heading" id={rangeHeadingId}>
+                    Range
+                </span>
+                {/* Reset restores the range and the ramp alike; it sits in the
+                    picker's top corner, labelled for both. */}
+                {onReset && (
+                    <button
+                        type="button"
+                        className="blocks-color-ramp-picker__reset"
+                        onClick={() => onReset(layerId)}
+                        disabled={!modified}
+                        title="Restore the configured range and color ramp"
+                    >
+                        <i aria-hidden="true" className="mdi mdi-restore mdi-14px" />
+                        <span>Reset all</span>
+                    </button>
+                )}
+            </div>
             <div
                 ref={rangeRef}
                 className="blocks-color-ramp-picker__range"
+                role="group"
+                aria-labelledby={rangeHeadingId}
                 onBlur={handleRangeBlur}
             >
                 {renderBound('Min', minInput, (e) => setMinInput(e.target.value))}
                 {renderBound('Max', maxInput, (e) => setMaxInput(e.target.value))}
             </div>
+            {/* Both bounds share one unit, named once under them. */}
+            {units && (
+                <span className="blocks-color-ramp-picker__units" id={unitsId} title={units}>
+                    Values in {units}
+                </span>
+            )}
 
             <div className="blocks-color-ramp-picker__heading-row">
                 <span className="blocks-color-ramp-picker__heading" id={headingId}>
@@ -230,18 +255,6 @@ export function ColorRampPicker({
                     <i aria-hidden="true" className="mdi mdi-swap-horizontal mdi-14px" />
                     <span>Reverse</span>
                 </button>
-                {onReset && (
-                    <button
-                        type="button"
-                        className="blocks-color-ramp-picker__reverse"
-                        onClick={() => onReset(layerId)}
-                        disabled={!modified}
-                        title="Restore the configured ramp and range"
-                    >
-                        <i aria-hidden="true" className="mdi mdi-restore mdi-14px" />
-                        <span>Reset</span>
-                    </button>
-                )}
             </div>
 
             {rampsUnavailable ? (

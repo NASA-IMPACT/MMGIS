@@ -15,8 +15,7 @@ $ramp-picker-max-height: 380px;
     &__range {
         display: flex;
         gap: var(--theme-spacing-1, 0.5rem);
-        padding: var(--theme-spacing-105, 0.75rem);
-        border-bottom: 1px solid var(--theme-color-base-lighter, #dfe1e2);
+        padding: 0 var(--theme-spacing-105, 0.75rem);
     }
 
     &__bound {
@@ -30,13 +29,6 @@ $ramp-picker-max-height: 380px;
     &__bound-label {
         font-size: var(--theme-font-size-3xs, 0.75rem);
         color: var(--theme-color-base-dark, #565c65);
-    }
-
-    &__bound-field {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        min-width: 0;
     }
 
     &__bound-input {
@@ -60,10 +52,16 @@ $ramp-picker-max-height: 380px;
         }
     }
 
-    &__bound-units {
+    /* A long unit is cut with an ellipsis rather than widening the picker. */
+    &__units {
+        display: block;
+        flex: none;
+        padding: 2px var(--theme-spacing-105, 0.75rem) 0;
         font-size: var(--theme-font-size-3xs, 0.75rem);
-        color: var(--theme-color-base, #71767a);
+        color: var(--theme-color-base-dark, #565c65);
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     &__heading-row {
@@ -71,12 +69,12 @@ $ramp-picker-max-height: 380px;
         align-items: center;
         justify-content: space-between;
         gap: var(--theme-spacing-1, 0.5rem);
-        padding: var(--theme-spacing-105, 0.75rem) var(--theme-spacing-105, 0.75rem)
+        padding: var(--theme-spacing-1, 0.5rem) var(--theme-spacing-105, 0.75rem)
             var(--theme-spacing-05, 0.25rem);
     }
 
     &__heading {
-        /* Fills the row, which pushes the Reverse and Reset buttons to the right. */
+        /* Fills the row, which pushes Reset or Reverse to the right. */
         flex: 1;
         font-size: var(--theme-font-size-3xs, 0.75rem);
         font-weight: var(--theme-font-weight-semibold, 600);
@@ -85,7 +83,8 @@ $ramp-picker-max-height: 380px;
         color: var(--theme-color-base-dark, #565c65);
     }
 
-    &__reverse {
+    &__reverse,
+    &__reset {
         display: flex;
         align-items: center;
         gap: 4px;
@@ -93,6 +92,8 @@ $ramp-picker-max-height: 380px;
         font-size: var(--theme-font-size-3xs, 0.75rem);
         background: transparent;
         border: none;
+        border-radius: 3px;
+        white-space: nowrap;
         /* Control boundaries need 3:1 against the surface to stay perceivable. */
         color: var(--theme-color-base-dark, #565c65);
         cursor: pointer;
@@ -103,27 +104,27 @@ $ramp-picker-max-height: 380px;
             color: var(--theme-color-base-primary, #0e7482);
         }
 
-        /* Shared by Reverse and Reset. Reverse is disabled for a ramp with no
-           reversed form; Reset is disabled until the user changes something. */
+        /* Reverse is disabled for a ramp with no reversed form; Reset is
+           disabled until the user changes something. */
         &:disabled {
             opacity: 0.5;
             cursor: default;
-        }
-
-        &--active {
-            background: var(--theme-color-primary, #0e7482);
-            color: var(--theme-color-white, #ffffff);
-        }
-
-        &--active:hover {
-            background: var(--theme-color-primary-light, #ffffff);
-            color: var(--theme-color-white, #ffffff);
         }
 
         &:focus-visible {
             outline: 2px solid var(--theme-color-primary, #0e7482);
             outline-offset: 1px;
         }
+    }
+
+    &__reverse--active {
+        background: var(--theme-color-primary, #0e7482);
+        color: var(--theme-color-white, #ffffff);
+    }
+
+    &__reverse--active:hover {
+        background: var(--theme-color-primary-light, #ffffff);
+        color: var(--theme-color-white, #ffffff);
     }
 
     &__list {

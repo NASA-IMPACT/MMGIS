@@ -40,7 +40,7 @@ describe('ColorRampPicker', () => {
         )
         const { container, rerender, unmount } = await mount(ui(false))
         const reset = () =>
-            [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reset')!
+            [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reset all')!
         expect(reset().disabled).toBe(true)
 
         await rerender(ui(true))
