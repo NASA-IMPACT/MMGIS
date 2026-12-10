@@ -546,7 +546,8 @@
     }
 }
 
-/* Follows the pointer over the chart; see HoverReadout in TimelineView. */
+/* Follows the pointer over the chart; see HoverReadout. Portalled to the
+   body, outside .timeline, so it sets the timeline's text colour itself. */
 .timeline-hover-readout {
     position: fixed;
     z-index: 999999;
@@ -557,6 +558,7 @@
     border: 1px solid var(--theme-color-base-lighter, #dfe1e2);
     background: var(--theme-color-white, #ffffff);
     box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
+    color: var(--theme-color-primary-dark, #0d313d);
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
     font-size: 12px;
     line-height: 1.4;

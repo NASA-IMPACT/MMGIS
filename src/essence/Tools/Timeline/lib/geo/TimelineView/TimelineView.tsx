@@ -22,7 +22,7 @@ import {
     type ViewWindow,
 } from '../../utils/zoomWindow'
 import { LayerTimeline } from '../LayerTimeline/LayerTimeline'
-import { HoverReadout, type HoverPoint } from '../HoverReadout/HoverReadout'
+import { HoverReadout } from '../HoverReadout/HoverReadout'
 import { LayerSidebarItem } from '../LayerSidebarItem/LayerSidebarItem'
 import { LayerGroupSidebarItem } from '../LayerGroupSidebarItem/LayerGroupSidebarItem'
 import type { LayerNavigation } from '../../utils/layerNavigation'
@@ -121,8 +121,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const [dragTime, setDragTime] = useState<Date | null>(null)
     // True once a drag has actually moved, so the trailing click doesn't re-seek.
     const didDragRef = useRef(false)
-    // Where the pointer rests over the chart, for the hover readout.
-    const [hover, setHover] = useState<HoverPoint | null>(null)
     const [dimensions, setDimensions] = useState({ width: 800, height: 200 })
 
     const layerBarHeight = 22 // Row pitch, shared by the sidebar item and the SVG row
@@ -521,32 +519,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         [isDragging, timeAtX, onCurrentTimeChange]
     )
 
-    // The readout follows a mouse or pen. A touch has no hover, and over the
-    // scrubber the header already gives its time.
-    const handleChartPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-        const target = event.target as Element
-        if (
-            event.pointerType === 'touch' ||
-            target.closest?.('.timeline-scrubber-handle')
-        ) {
-            setHover(null)
-            return
-        }
-        const bar = target.closest?.('.layer-time-range')
-        setHover({
-            x: event.clientX - event.currentTarget.getBoundingClientRect().left,
-            clientX: event.clientX,
-            clientY: event.clientY,
-            layer: bar?.getAttribute('data-layer') ?? undefined,
-            bounds: bar?.getAttribute('data-bounds') ?? undefined,
-        })
-    }
-    const handleChartPointerLeave = () => setHover(null)
-
-    // Read at render, so the readout and its line follow the view as it zooms
-    // under a still pointer. Hidden while the scrubber is dragged.
-    const hoverTime = hover && !isDragging ? timeAtX(hover.x) : null
-
     // The sidebar list and the chart scroll as two panes kept level with
     // each other. Setting a pane to the offset it already has fires no scroll
     // event, so each sync stops after one hop; the tolerance absorbs the
@@ -626,8 +598,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                             width={dimensions.width}
                             height={dimensions.height}
                             onClick={handleTimelineClick}
-                            onPointerMove={handleChartPointerMove}
-                            onPointerLeave={handleChartPointerLeave}
                             style={{ cursor: isDragging ? 'grabbing' : undefined, display: 'block', flexShrink: 0, minHeight: dimensions.height }}
                         >
                             <defs>
@@ -709,19 +679,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                 })}
                             </g>
 
-                            {/* Where a click would land, under the hover
-                                readout. Drawn at the time the readout names, so
-                                it holds at an end past the global window. */}
-                            {hoverTime && (
-                                <line
-                                    x1={transformedXScale(hoverTime)}
-                                    y1={headGutter}
-                                    x2={transformedXScale(hoverTime)}
-                                    y2={layersBottom}
-                                    className="timeline-hover-line"
-                                    aria-hidden="true"
-                                />
-                            )}
+                            {/* The time under the pointer, under the scrubber */}
+                            <HoverReadout
+                                svgRef={svgRef}
+                                timeAtX={timeAtX}
+                                xScale={transformedXScale}
+                                top={headGutter}
+                                bottom={layersBottom}
+                                hidden={isDragging}
+                            />
 
                             {/* Current time scrubber */}
                             <g className="timeline-scrubber">
@@ -801,10 +767,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     </div>
                 </div>
             </div>
-
-            {hover && hoverTime && (
-                <HoverReadout point={hover} time={formatInstant(hoverTime)} />
-            )}
         </>
     )
 }

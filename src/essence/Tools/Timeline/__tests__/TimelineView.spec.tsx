@@ -1051,7 +1051,7 @@ describe('TimelineView hover readout', () => {
 
         act(() => {
             chart().dispatchEvent(
-                new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }),
+                new PointerEvent('pointerleave'),
             )
         })
         expect(line()).toBeNull()
@@ -1090,14 +1090,8 @@ describe('TimelineView hover readout', () => {
         move(chart(), 400)
         expect(readout()).not.toBeNull()
 
-        // React reads a leave from the pointerout the browser sends with it.
         act(() => {
-            chart().dispatchEvent(
-                new PointerEvent('pointerout', {
-                    bubbles: true,
-                    relatedTarget: document.body,
-                }),
-            )
+            chart().dispatchEvent(new PointerEvent('pointerleave'))
         })
         expect(readout()).toBeNull()
     })
