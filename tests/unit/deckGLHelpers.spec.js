@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { Layer as DeckLayer } from '@deck.gl/core'
+import { _Tile2DHeader as Tile2DHeader } from '@deck.gl/geo-layers'
 import { cacheControlForKey } from '../../scripts/lib/aws-provision.js'
 import {
     resolveLatLng,
@@ -355,6 +356,68 @@ test.describe('DeckGLHelpers', () => {
                 expect(fetch).toHaveBeenCalledTimes(1)
                 expect(fetch).toHaveBeenCalledWith(TILE, { signal: ac.signal })
             })
+
+            test.describe('tracked by the caller', () => {
+                let done
+                let trackRequest
+                const trackedLayer = () =>
+                    buildDeckLayer('tile-tracked', {
+                        type: 'tile',
+                        url: 'https://example.com/tiles/{z}/{x}/{y}.png',
+                        trackRequest,
+                    })
+                const trackedTile = (signal) =>
+                    trackedLayer().props.getTileData({ url: TILE, signal })
+
+                beforeEach(() => {
+                    done = vi.fn()
+                    trackRequest = vi.fn(() => done)
+                })
+
+                test('a request waiting to retry is still in flight', async () => {
+                    vi.stubGlobal('fetch', vi.fn()
+                        .mockResolvedValueOnce(turnedAway())
+                        .mockResolvedValueOnce(png()))
+                    const p = trackedTile()
+                    await vi.advanceTimersByTimeAsync(500)
+                    expect(done).not.toHaveBeenCalled()
+                    await vi.advanceTimersByTimeAsync(800)
+                    expect(await p).toBe('bitmap')
+                    expect(trackRequest).toHaveBeenCalledTimes(1)
+                    expect(done).toHaveBeenCalledTimes(1)
+                })
+
+                // deck.gl aborts each loading tile of a layer that leaves its
+                // layer list, which is how the engine switches a layer off.
+                test('a request deck.gl aborts mid-retry is settled', async () => {
+                    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => turnedAway()))
+                    const tile = new Tile2DHeader({ x: 0, y: 0, z: 1 })
+                    const onLoad = vi.fn()
+                    const onError = vi.fn()
+                    const loading = tile.loadData({
+                        getData: ({ signal }) => trackedTile(signal),
+                        requestScheduler: {
+                            scheduleRequest: async () => ({ done() {} }),
+                        },
+                        onLoad,
+                        onError,
+                    })
+                    await vi.advanceTimersByTimeAsync(500)
+                    expect(trackRequest).toHaveBeenCalledTimes(1)
+                    expect(done).not.toHaveBeenCalled()
+
+                    tile.abort()
+                    await loading
+
+                    // Held through the wait before the next view's tiles.
+                    await vi.advanceTimersByTimeAsync(299)
+                    expect(done).not.toHaveBeenCalled()
+                    await vi.advanceTimersByTimeAsync(1)
+                    expect(done).toHaveBeenCalledTimes(1)
+                    expect(onLoad).not.toHaveBeenCalled()
+                    expect(onError).not.toHaveBeenCalled()
+                })
+            })
         })
 
         test('creates a GeoJsonLayer for vector type', () => {
@@ -556,6 +619,38 @@ test.describe('DeckGLHelpers', () => {
             test("a fetch prop in the native options replaces the retrying one", () => {
                 const own = () => {}
                 expect(mvtLayer({ fetch: own }).props.fetch).toBe(own)
+            })
+
+            test.describe('tracked by the caller', () => {
+                let done
+                let trackRequest
+                const trackedFetch = (url, context) =>
+                    buildDeckLayer('mvt-tracked', {
+                        type: 'vectortile',
+                        url: 'https://example.com/tiles/{z}/{x}/{y}.mvt',
+                        trackRequest,
+                    }).props.fetch(url, context)
+
+                beforeEach(() => {
+                    done = vi.fn()
+                    trackRequest = vi.fn(() => done)
+                })
+
+                test('a request waiting to retry is still in flight', async () => {
+                    spyOnDefaultFetch()
+                    const ok = pbf()
+                    vi.stubGlobal('fetch', vi.fn()
+                        .mockResolvedValueOnce(turnedAway())
+                        .mockResolvedValueOnce(ok))
+                    const p = trackedFetch(TILE, tileContext(new AbortController().signal))
+                    expect(trackRequest).toHaveBeenCalledTimes(1)
+                    await vi.advanceTimersByTimeAsync(500)
+                    expect(done).not.toHaveBeenCalled()
+                    await vi.advanceTimersByTimeAsync(800)
+                    expect(await p).toBe(ok)
+                    expect(trackRequest).toHaveBeenCalledTimes(1)
+                    expect(done).toHaveBeenCalledTimes(1)
+                })
             })
         })
 

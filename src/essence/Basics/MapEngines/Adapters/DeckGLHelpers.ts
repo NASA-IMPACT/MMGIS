@@ -29,7 +29,7 @@ import { FLAT_LAYER_PARAMETERS } from './flatLayerParameters'
 import { fetchWithRetry, isRetryableStatus } from './fetchWithRetry'
 
 import type { LatLng, LatLngLike, BoundsLike, PointLike, PaddingLike } from '../types/geometry'
-import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions } from '../types/layers'
+import type { LayerOptions, TileLayerOptions, GeoJSONLayerOptions, VectorTileLayerOptions, PointCloudLayerOptions, TrackRequest } from '../types/layers'
 import type { FeaturePickResult } from '../types/events'
 import { toCanonicalLayerType } from '../types/engine'
 
@@ -239,6 +239,38 @@ async function fetchImageTile(
     return await createImageBitmap(await response.blob(), {
         premultiplyAlpha: 'none',
     })
+}
+
+/**
+ * Runs one layer request inside the caller's `trackRequest` bracket: the
+ * request counts as in flight from here until it settles, however it settles,
+ * which spans any retry waits inside it. An aborted request stays in flight
+ * for TILE_REQUEST_DEBOUNCE_MS more: deck.gl aborts a view's unfinished tiles
+ * as the view moves and asks for the next view's tiles that long after, so
+ * the move reads as one loading spell.
+ */
+function tracked<T>(
+    trackRequest: TrackRequest | undefined,
+    signal: AbortSignal | undefined,
+    request: () => T | Promise<T>
+): T | Promise<T> {
+    if (!trackRequest) return request()
+    const done = trackRequest()
+    const settle = () => {
+        if (signal?.aborted) setTimeout(done, TILE_REQUEST_DEBOUNCE_MS)
+        else done()
+    }
+    // Async so a request that throws before returning still settles.
+    return (async () => request())().finally(settle)
+}
+
+/**
+ * Counts one request for a layer as in flight for TILE_REQUEST_DEBOUNCE_MS,
+ * the wait before deck.gl asks for a shown layer's tiles, so the layer reads
+ * as loading from the moment it is shown.
+ */
+export function holdThroughRequestWait(trackRequest?: TrackRequest): void {
+    if (trackRequest) setTimeout(trackRequest(), TILE_REQUEST_DEBOUNCE_MS)
 }
 
 type DeckFetch = (url: string, context: Record<string, unknown>) => unknown
@@ -610,8 +642,13 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 opacity: o.opacity ?? 1,
                 // A tile raised to an elevation has height of its own.
                 ...(Number.isFinite(tileElevation) ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
+                // Kept on the layer for the adapter, which holds it through
+                // the request wait when it shows the layer.
+                trackRequest: o.trackRequest,
                 getTileData: (tile: { url?: string | null; signal?: AbortSignal }) =>
-                    fetchImageTile(tile.url, tile.signal),
+                    tracked(o.trackRequest, tile.signal, () =>
+                        fetchImageTile(tile.url, tile.signal)
+                    ),
                 onTileError: (error: Error) => {
                     console.warn(
                         `DeckGL tile request failed for layer '${id}':`,
@@ -772,7 +809,15 @@ export function buildDeckLayer(id: string, options: LayerOptions): Layer {
                 // Asks again for a tile the service turned away for a passing
                 // reason, which deck.gl would otherwise keep as failed for as
                 // long as the tile stays cached.
-                fetch: mvtFetch,
+                // Kept on the layer for the adapter, which holds it through
+                // the request wait when it shows the layer.
+                trackRequest: o.trackRequest,
+                fetch: (url: string, context: Record<string, unknown>) =>
+                    tracked(
+                        o.trackRequest,
+                        context.signal as AbortSignal | undefined,
+                        () => mvtFetch(url, context)
+                    ),
                 ...nativeOptions,
                 // After the native options and merged into their loader
                 // options, so a caller's own loadOptions keep the worker

@@ -65,6 +65,18 @@ import $ from 'jquery'
 // Provider cleanup functions for re-initialization
 let _providerCleanups = []
 
+// Layer name -> { count, idleTimer } for its tile requests in flight. A
+// layer's removal drops its record, so requests from before it cannot count
+// against a layer added back under the same name.
+const layerRequests = {}
+// How long a layer with no requests left still reads as loading, so the gap
+// between one set of tiles ending and the next starting, such as a zoom's
+// dropped and new tiles, is not the layer going idle.
+const LOADING_IDLE_GRACE_MS = 100
+// Set while resetConfig rebuilds L_.layers.on, which then does not say which
+// layers are on. Loading is announced from the restored state afterwards.
+let layersOnRebuilding = false
+
 // Resolved at call time so an open-ended "now" is fresh on every ask.
 // `interval` is the layer's parsed `time.interval` (a Duration), or null
 // when it declares none or an unparseable one — a plugin reads the cadence
@@ -514,6 +526,10 @@ const L_ = {
         // Name -> { status: 'ok' | 'error', message } as reported by the map
         // engine's request hooks. Written only via L_.setLayerLoadStatus.
         loadStatus: {},
+        // Name -> true while the layer is on and the main map has tile
+        // requests in flight for it; absent otherwise. Written only via
+        // L_._announceLayerLoading.
+        loading: {},
         // Name -> LayerDataCoverage: whether the layer's requests are being
         // suppressed for lack of data at the current time, and the declared
         // coverage that decided it. Written only via
@@ -937,6 +953,12 @@ const L_ = {
                                   null
                             : L_.layers.loadStatus
                     )
+                ),
+                // Layers with tile requests in flight, name -> true; an idle
+                // layer is absent. Live updates broadcast as
+                // 'layers:loadingChanged'.
+                window.mmgisAPI.provide('layers:getLoading', () =>
+                    detached(L_.layers.loading)
                 ),
                 // Whether each layer's requests are being suppressed for
                 // lack of data at the current time, with the coverage that
@@ -1663,6 +1685,7 @@ const L_ = {
             if (!ignoreToggleStateChange) {
                 if (on) L_.layers.on[s.name] = false
                 if (!on) L_.layers.on[s.name] = true
+                L_._announceLayerLoading(s.name)
             }
 
             if (s.type === 'vector') L_._updatePairings(s.name, !on)
@@ -2714,6 +2737,45 @@ const L_ = {
                 layerName: name,
                 status,
                 message,
+            })
+    },
+    // Marks one tile request for a layer as started and returns the idempotent
+    // function that marks it settled. A layer has requests outstanding until
+    // LOADING_IDLE_GRACE_MS after its last one settles.
+    trackLayerRequest: function (name) {
+        const requests = (layerRequests[name] ??= { count: 0, idleTimer: null })
+        requests.count += 1
+        clearTimeout(requests.idleTimer)
+        requests.idleTimer = null
+        L_._announceLayerLoading(name)
+        let settled = false
+        return function () {
+            // A layer removed since, even one added back, is not this one.
+            if (settled || layerRequests[name] !== requests) return
+            settled = true
+            requests.count -= 1
+            if (requests.count > 0) return
+            requests.idleTimer = setTimeout(() => {
+                delete layerRequests[name]
+                L_._announceLayerLoading(name)
+            }, LOADING_IDLE_GRACE_MS)
+        }
+    },
+    // A layer is loading while it is on and has requests outstanding. A layer
+    // switched off reads idle at once, though an engine that hides rather
+    // than removes it may still finish its requests. 'layers:loadingChanged'
+    // is broadcast when that changes.
+    _announceLayerLoading: function (name) {
+        if (layersOnRebuilding) return
+        const loading =
+            layerRequests[name] != null && L_.layers.on[name] === true
+        if (loading === (L_.layers.loading[name] === true)) return
+        if (loading) L_.layers.loading[name] = true
+        else delete L_.layers.loading[name]
+        if (window.mmgisAPI)
+            window.mmgisAPI.emit('layers:loadingChanged', {
+                layerName: name,
+                loading,
             })
     },
     // A layer's data-coverage record. Always stored — the request handler
@@ -4302,6 +4364,7 @@ const L_ = {
         const previousOrder = L_._layersOrdered
 
         // Reset for now
+        layersOnRebuilding = true
         L_.layers.on = {}
 
         // Reset as these are appended to by parseConfig
@@ -4309,15 +4372,25 @@ const L_ = {
         L_.layers.dataFlat = []
         L_._layersLoaded = []
         L_.layers.loadStatus = {}
+        // L_.layers.loading is kept: the layers the engine holds survive a
+        // reset, so their requests are still in flight and still settle.
         // The verdicts are re-derived on the next assessment. coverageHidden
         // is kept: it records what the engine was told, and the layers the
         // engine holds survive a reset untouched.
         L_.layers.dataCoverage = {}
 
-        await L_.parseConfig(data)
-
-        // Set back
-        L_.layers.on = { ...L_.layers.on, ...toggledArray }
+        try {
+            await L_.parseConfig(data)
+        } finally {
+            // Set back
+            L_.layers.on = { ...L_.layers.on, ...toggledArray }
+            layersOnRebuilding = false
+            const names = new Set([
+                ...Object.keys(layerRequests),
+                ...Object.keys(L_.layers.loading),
+            ])
+            names.forEach((name) => L_._announceLayerLoading(name))
+        }
 
         // parseConfig rebuilt the order from the config. Layers that survived
         // keep their relative order from before; new ones take their config slot.
@@ -4441,6 +4514,11 @@ const L_ = {
                 delete L_.layers.loadStatus[layerUUID]
                 delete L_.layers.dataCoverage[layerUUID]
                 delete L_.layers.coverageHidden[layerUUID]
+                // Requests still out are forgotten, so their settles count
+                // for nothing; subscribers hear the layer go idle.
+                clearTimeout(layerRequests[layerUUID]?.idleTimer)
+                delete layerRequests[layerUUID]
+                L_._announceLayerLoading(layerUUID)
             }
         }
     },
