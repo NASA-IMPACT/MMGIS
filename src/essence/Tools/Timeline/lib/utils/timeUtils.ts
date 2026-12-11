@@ -185,6 +185,14 @@ export function formatDateByMode(date: Date, mode: TimeMode): string {
     }
 }
 
+/** How the timeline names an instant: to the minute, in UTC. */
+export const INSTANT_FORMAT = 'MMM D, YYYY · HH:mm [UTC]'
+
+/** An instant as the header, the scrubber and the hover readout name it. */
+export function formatInstant(date: Date): string {
+    return moment.utc(date).format(INSTANT_FORMAT)
+}
+
 /**
  * Move an instant by whole time-mode units, in UTC. Local calendar arithmetic
  * would make a step across the viewer's daylight-saving boundary 23 or 25

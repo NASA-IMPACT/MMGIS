@@ -4,7 +4,7 @@
     height: 100%;
     width: 100%;
     background: var(--theme-color-white, #ffffff);
-    color: var(--theme-color-primary-dark, #0d313d);
+    color: var(--theme-color-primary, #0e7482);
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
     overflow: hidden;
 }
@@ -367,6 +367,10 @@
     display: none;
 }
 
+.timeline-grid {
+    pointer-events: none;
+}
+
 .timeline-grid line {
     stroke: var(--theme-color-base-lighter, #dfe1e2);
     stroke-dasharray: 2 2;
@@ -382,13 +386,13 @@
     pointer-events: none;
 }
 
-/* Re-enabled so each range's <title> tooltip can surface. */
 .layer-row-bg {
     stroke: var(--theme-color-base-lighter, #dfe1e2);
     stroke-width: 1px;
     stroke-dasharray: 4 4;
 }
 
+/* Re-enabled so the hover readout can tell which range is under the pointer. */
 .layer-time-range {
     pointer-events: auto;
     transition: opacity 0.2s ease;
@@ -413,6 +417,13 @@
 
 .timeline-scrubber-line {
     stroke: var(--theme-color-primary, #0e7482);
+}
+
+.timeline-hover-line {
+    stroke: var(--theme-color-base, #71767a);
+    stroke-width: 1px;
+    stroke-dasharray: 3 3;
+    pointer-events: none;
 }
 
 .timeline-scrubber-marker {
@@ -533,4 +544,41 @@
     .timeline-sidebar {
         width: 150px;
     }
+}
+
+/* Follows the pointer over the chart; see HoverReadout. Portalled to the
+   body, outside .timeline, so it sets the timeline's text colour itself. */
+.timeline-hover-readout {
+    position: fixed;
+    z-index: 999999;
+    max-width: 240px;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--theme-color-base-lighter, #dfe1e2);
+    background: var(--theme-color-white, #ffffff);
+    box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
+    color: var(--theme-color-primary, #0e7482);
+    font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.timeline-hover-readout-layer {
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.timeline-hover-readout-bounds {
+    color: var(--theme-color-base, #71767a);
+}
+
+/* Over a bar, a rule sets the time apart from the layer's name and bounds. */
+.timeline-hover-readout-time:not(:first-child) {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--theme-color-base-lighter, #dfe1e2);
 }

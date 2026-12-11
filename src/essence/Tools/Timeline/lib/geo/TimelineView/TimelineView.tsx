@@ -12,6 +12,7 @@ import {
     tickModeForSpan,
     contextTicks,
     formatContext,
+    formatInstant,
 } from '../../utils/timeUtils'
 import {
     minViewDuration,
@@ -20,8 +21,8 @@ import {
     windowToTransform,
     type ViewWindow,
 } from '../../utils/zoomWindow'
-import moment from 'moment'
 import { LayerTimeline } from '../LayerTimeline/LayerTimeline'
+import { HoverReadout } from '../HoverReadout/HoverReadout'
 import { LayerSidebarItem } from '../LayerSidebarItem/LayerSidebarItem'
 import { LayerGroupSidebarItem } from '../LayerGroupSidebarItem/LayerGroupSidebarItem'
 import type { LayerNavigation } from '../../utils/layerNavigation'
@@ -400,6 +401,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const scrubberTime = dragTime ?? currentTime
     const scrubberX = transformedXScale(scrubberTime)
 
+    /**
+     * The time at `x` pixels across the chart, held to the global window.
+     * Clicking, dragging and the hover readout all read time through this, so
+     * a click selects the time the readout showed.
+     */
+    const timeAtX = useCallback(
+        (x: number) =>
+            clampDate(transformedXScale.invert(x), startTime, endTime),
+        [transformedXScale, startTime, endTime]
+    )
+
     // Scrubber drag. Pointer capture covers mouse, touch and pen in one path
     // and keeps move/up on the handle even when the pointer leaves the SVG.
     const handleScrubberPointerDown = useCallback(
@@ -419,15 +431,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             if (!isDragging || !svgRef.current) return
 
             const svgRect = svgRef.current.getBoundingClientRect()
-            const x = event.clientX - svgRect.left
-            const newTime = transformedXScale.invert(x)
-            const clampedTime = clampDate(newTime, startTime, endTime)
+            const time = timeAtX(event.clientX - svgRect.left)
 
             didDragRef.current = true
-            setDragTime(clampedTime)
-            onCurrentTimePreview?.(clampedTime)
+            setDragTime(time)
+            onCurrentTimePreview?.(time)
         },
-        [isDragging, transformedXScale, startTime, endTime, onCurrentTimePreview]
+        [isDragging, timeAtX, onCurrentTimePreview]
     )
 
     // Commit the date the scrubber landed on, once the drag ends
@@ -504,13 +514,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             }
 
             const svgRect = event.currentTarget.getBoundingClientRect()
-            const x = event.clientX - svgRect.left
-            const newTime = transformedXScale.invert(x)
-            const clampedTime = clampDate(newTime, startTime, endTime)
-
-            onCurrentTimeChange(clampedTime)
+            onCurrentTimeChange(timeAtX(event.clientX - svgRect.left))
         },
-        [isDragging, transformedXScale, startTime, endTime, onCurrentTimeChange]
+        [isDragging, timeAtX, onCurrentTimeChange]
     )
 
     // The sidebar list and the chart scroll as two panes kept level with
@@ -592,7 +598,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                             width={dimensions.width}
                             height={dimensions.height}
                             onClick={handleTimelineClick}
-                            style={{ cursor: isDragging ? 'grabbing' : 'crosshair', display: 'block', flexShrink: 0, minHeight: dimensions.height }}
+                            style={{ cursor: isDragging ? 'grabbing' : undefined, display: 'block', flexShrink: 0, minHeight: dimensions.height }}
                         >
                             <defs>
                                 {/* Region widened past the default 120% so the blur
@@ -673,6 +679,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                 })}
                             </g>
 
+                            {/* The time under the pointer, under the scrubber */}
+                            <HoverReadout
+                                svgRef={svgRef}
+                                timeAtX={timeAtX}
+                                xScale={transformedXScale}
+                                top={headGutter}
+                                bottom={layersBottom}
+                            />
+
                             {/* Current time scrubber */}
                             <g className="timeline-scrubber">
                                 {/* Scrubber line from the head down through all layers */}
@@ -701,7 +716,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                     aria-valuemin={startTime.getTime()}
                                     aria-valuemax={endTime.getTime()}
                                     aria-valuenow={scrubberTime.getTime()}
-                                    aria-valuetext={moment.utc(scrubberTime).format('MMM D, YYYY HH:mm [UTC]')}
+                                    aria-valuetext={formatInstant(scrubberTime)}
                                     onKeyDown={handleScrubberKeyDown}
                                     {...scrubberPointerHandlers}
                                 >

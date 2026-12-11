@@ -18,6 +18,7 @@ vi.hoisted(() => {
 import { EDGE_MARGIN, TimelineView } from '../lib/geo/TimelineView/TimelineView'
 import type { LayerNavigation } from '../lib/utils/layerNavigation'
 import { transformToWindow, type ViewWindow } from '../lib/utils/zoomWindow'
+import { formatInstant } from '../lib/utils/timeUtils'
 import type { LayerTimeData, TimeMode } from '../lib/types'
 import type { LayerGroupNode } from '../lib/utils/layerGroups'
 
@@ -865,7 +866,7 @@ describe('TimelineView layer groups', () => {
         })
 
     /**
-     * Each chart row's y and the names its bars are titled with, in row
+     * Each chart row's y and the names of the layers its bars draw, in row
      * order. An open group's row draws nothing, so it has no names.
      */
     const chartRows = () =>
@@ -874,8 +875,8 @@ describe('TimelineView layer groups', () => {
         ).map((row) => ({
             y: Number(row.querySelector('.layer-row-bg')!.getAttribute('y')),
             names: Array.from(new Set(
-                Array.from(row.querySelectorAll('title')).map(
-                    (title) => title.textContent!.split('\n')[0],
+                Array.from(row.querySelectorAll('.layer-time-range')).map(
+                    (bar) => bar.getAttribute('data-layer')!,
                 ),
             )),
         }))
@@ -945,5 +946,193 @@ describe('TimelineView layer groups', () => {
         render([layer('basemap')])
 
         expect(sidebarLabels()).toEqual(['basemap'])
+    })
+})
+
+/**
+ * The readout that follows the pointer over the chart: the time under it,
+ * and the name and bounds of a bar it rests on.
+ */
+describe('TimelineView hover readout', () => {
+    let container: HTMLElement
+    let root: Root
+    let committed: Date[]
+    let originalResizeObserver: unknown
+
+    beforeEach(() => {
+        originalResizeObserver = (globalThis as { ResizeObserver?: unknown })
+            .ResizeObserver
+        ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
+            NoopResizeObserver
+
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+        committed = []
+    })
+
+    afterEach(() => {
+        act(() => root.unmount())
+        container.remove()
+        ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
+            originalResizeObserver as typeof ResizeObserver
+    })
+
+    const render = () => {
+        act(() => {
+            root.render(
+                <TimelineView
+                    startTime={START}
+                    endTime={END}
+                    currentTime={CURRENT}
+                    timeMode="YEAR"
+                    configuredGranularity="DAY"
+                    layers={[layer('MODIS Daily')]}
+                    view={{ start: START, end: END }}
+                    onViewChange={() => {}}
+                    onCurrentTimeChange={(time) => committed.push(time)}
+                    onLayerNavigate={() => {}}
+                    onFitLayer={() => {}}
+                />,
+            )
+        })
+    }
+
+    const chart = () =>
+        container.querySelector<SVGSVGElement>('.timeline-svg-container > svg')!
+    const readout = () =>
+        document.body.querySelector<HTMLElement>('.timeline-hover-readout')
+    const readoutTime = () =>
+        readout()?.querySelector('.timeline-hover-readout-time')?.textContent
+
+    // jsdom lays nothing out, so the chart sits at the viewport's origin and
+    // a pointer's clientX is its x across the chart.
+    const move = (
+        target: Element,
+        clientX: number,
+        pointerType = 'mouse',
+    ) =>
+        act(() => {
+            target.dispatchEvent(
+                new PointerEvent('pointermove', {
+                    bubbles: true,
+                    clientX,
+                    clientY: 40,
+                    pointerType,
+                    pointerId: 1,
+                }),
+            )
+        })
+
+    test('shows the time under the pointer over empty space, to the minute in UTC', () => {
+        render()
+        move(chart(), 400)
+
+        // Shown to the minute whatever the step mode, here a year.
+        expect(readoutTime()).toMatch(/^[A-Z][a-z]{2} \d{1,2}, 2020 · \d\d:\d\d UTC$/)
+        expect(readout()!.querySelector('.timeline-hover-readout-layer')).toBeNull()
+
+        const first = readoutTime()
+        move(chart(), 500)
+        expect(readoutTime()).not.toBe(first)
+    })
+
+    test('marks where a click would land with a line through the rows', () => {
+        render()
+        const line = () => container.querySelector('.timeline-hover-line')
+        expect(line()).toBeNull()
+
+        move(chart(), 400)
+        expect(Number(line()!.getAttribute('x1'))).toBeCloseTo(400)
+
+        // Past the global window's end, it holds at the end, as a click would.
+        move(chart(), 799)
+        expect(Number(line()!.getAttribute('x1'))).toBeCloseTo(800 - EDGE_MARGIN)
+
+        act(() => {
+            chart().dispatchEvent(
+                new PointerEvent('pointerleave'),
+            )
+        })
+        expect(line()).toBeNull()
+    })
+
+    test('a click where the pointer rests selects the time the readout shows', () => {
+        render()
+        move(chart(), 321)
+        const shown = readoutTime()
+        act(() => {
+            chart().dispatchEvent(
+                new MouseEvent('click', { bubbles: true, clientX: 321 }),
+            )
+        })
+
+        expect(committed).toHaveLength(1)
+        expect(formatInstant(committed[0])).toBe(shown)
+    })
+
+    test('over a bar, names its layer and bounds above the time', () => {
+        render()
+        const bar = container.querySelector('.layer-time-range')!
+        move(bar, 400)
+
+        expect(
+            readout()!.querySelector('.timeline-hover-readout-layer')?.textContent,
+        ).toBe('MODIS Daily')
+        expect(
+            readout()!.querySelector('.timeline-hover-readout-bounds')?.textContent,
+        ).toBe(bar.getAttribute('data-bounds'))
+        expect(readoutTime()).toMatch(/UTC$/)
+    })
+
+    test('leaves when the pointer leaves the chart', () => {
+        render()
+        move(chart(), 400)
+        expect(readout()).not.toBeNull()
+
+        act(() => {
+            chart().dispatchEvent(new PointerEvent('pointerleave'))
+        })
+        expect(readout()).toBeNull()
+    })
+
+    test('stays out of the way of the scrubber and of touch', () => {
+        render()
+        const head = container.querySelector('g.timeline-scrubber-handle')!
+
+        move(head, 400)
+        expect(readout()).toBeNull()
+
+        move(chart(), 400, 'touch')
+        expect(readout()).toBeNull()
+    })
+
+    test('hides through a scrubber drag and returns after it', () => {
+        render()
+        const head = container.querySelector('g.timeline-scrubber-handle')!
+        const line = () => container.querySelector('.timeline-hover-line')
+        move(chart(), 400)
+        expect(readout()).not.toBeNull()
+
+        // A browser sends every move of a drag to the scrubber, which holds
+        // the pointer captured; jsdom has no capture, so the moves are sent
+        // there directly.
+        move(head, 300)
+        act(() => {
+            head.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, clientX: 300, pointerId: 1 }),
+            )
+        })
+        move(head, 420)
+        expect(readout()).toBeNull()
+        expect(line()).toBeNull()
+
+        act(() => {
+            head.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, clientX: 420, pointerId: 1 }),
+            )
+        })
+        move(chart(), 500)
+        expect(readout()).not.toBeNull()
     })
 })
