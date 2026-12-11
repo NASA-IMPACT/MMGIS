@@ -18,6 +18,7 @@ export type LayerManagerPanelProps = {
     onOpacityChange?: (layerId: string, opacity: number) => void
     onColormapChange?: (layerId: string, colormap: string) => void
     onRescaleChange?: (layerId: string, min: number, max: number) => void
+    onColormapReset?: (layerId: string) => void
     onZoomToLayer?: LayerTreeListProps['onZoomToLayer']
     canZoomToLayer?: LayerTreeListProps['canZoomToLayer']
     selectedTime?: LayerTreeListProps['selectedTime']
@@ -47,6 +48,7 @@ export function LayerManagerPanel({
     onOpacityChange,
     onColormapChange,
     onRescaleChange,
+    onColormapReset,
     onZoomToLayer,
     canZoomToLayer,
     selectedTime,
@@ -105,6 +107,7 @@ export function LayerManagerPanel({
                         onOpacityChange={onOpacityChange}
                         onColormapChange={onColormapChange}
                         onRescaleChange={onRescaleChange}
+                        onColormapReset={onColormapReset}
                         onZoomToLayer={onZoomToLayer}
                         canZoomToLayer={canZoomToLayer}
                         selectedTime={selectedTime}

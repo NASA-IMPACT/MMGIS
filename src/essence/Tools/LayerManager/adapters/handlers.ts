@@ -13,6 +13,7 @@ import {
     mmgisToggleLayerGroup,
     mmgisSetLayerGroupOpacity,
     mmgisSetLayerColormap,
+    mmgisResetLayerColormap,
     type LayerConfig,
 } from '../../_shared/adapters/mmgisAPI'
 import {
@@ -217,3 +218,12 @@ export const setRescale = async (
     await refresh()
 }
 
+// Asks core to restore the layer's configured colormap, then reloads the
+// panel so it shows the restored values.
+export const resetColormap = async (
+    layerId: string,
+    refresh: Refresh,
+): Promise<void> => {
+    if (!(await mmgisResetLayerColormap(layerId))) return
+    await refresh()
+}

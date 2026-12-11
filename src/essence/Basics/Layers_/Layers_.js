@@ -102,23 +102,42 @@ const runsFor = (uuid) => {
  */
 const LEGEND_STYLED = new Set(['vector', 'vectortile'])
 
+// Fields that hold a user's colormap changes on a raster layer. When set, they
+// are used instead of the configured `cogColormap`, `cogMin` and `cogMax`.
+const RUNTIME_COG_COLORMAP_KEYS = [
+    'currentCogColormap',
+    'currentCogMin',
+    'currentCogMax',
+]
+
+// The original `colorBy` setting of each vector layer the user has changed.
+// setLayerColormap overwrites the setting on the layer itself, so this copy is
+// what Reset restores. Reloading the config creates new layer objects, which
+// start with no saved copy.
+const configuredColorBy = new WeakMap()
+
 /**
  * What a layer's COG colormap supports: whether it has one to draw a legend
  * ramp from, and whether that ramp can be changed at runtime.
  *
  * The two answers differ — an `image` layer colours its pixels from a COG
  * colormap but bakes it in at construction — so they are reported separately
- * rather than collapsed into one verdict.
+ * rather than collapsed into one verdict. `colormapModified` is true when the
+ * user has changed the colormap, which is what enables Reset.
  *
  * @param {string} uuid - A key of `L_.layers.data`.
- * @returns {{hasColormap: boolean, canChangeColormap: boolean}}
+ * @returns {{hasColormap: boolean, canChangeColormap: boolean, colormapModified: boolean}}
  */
 function cogCapabilitiesFor(uuid) {
     const layerObj = L_.layers.data[uuid]
     // A vector layer coloured by a colormap is restyled on the client, so its
     // ramp and bounds can always change.
     if (colorByColormapLayer(layerObj))
-        return { hasColormap: true, canChangeColormap: true }
+        return {
+            hasColormap: true,
+            canChangeColormap: true,
+            colormapModified: configuredColorBy.has(layerObj),
+        }
     // The source before URL resolution, matching resolveTileLayerSource's
     // pick. Resolving in full would build TiTiler and STAC URLs this verdict
     // never reads.
@@ -136,6 +155,9 @@ function cogCapabilitiesFor(uuid) {
         hasColormap: hasCogColormap(layerObj),
         canChangeColormap:
             supportsCogTransform(layerObj, sourceUrl) || deckRaster,
+        colormapModified: RUNTIME_COG_COLORMAP_KEYS.some(
+            (key) => layerObj?.[key] !== undefined
+        ),
     }
 }
 
@@ -204,6 +226,8 @@ async function setLayerColormap(uuid, { colormap, min, max } = {}) {
     }
 
     if (colorByColormapLayer(layerObj)) {
+        if (!configuredColorBy.has(layerObj))
+            configuredColorBy.set(layerObj, layerObj.style.colorBy)
         const colorBy = { ...layerObj.style.colorBy }
         if (hasRamp) {
             colorBy.colormap = getBaseColormapName(colormap)
@@ -229,7 +253,37 @@ async function setLayerColormap(uuid, { colormap, min, max } = {}) {
         layerName: uuid,
         keys: Object.keys(updates),
     })
-    await refreshTileLayer(uuid, updates)
+    await refreshTileLayer(uuid)
+    return true
+}
+
+/**
+ * Put a layer's colormap back to how it was configured, undoing every change
+ * made with setLayerColormap, and repaint it.
+ *
+ * @param {string} uuid - A key of `L_.layers.data`.
+ * @returns {Promise<boolean>} False if the layer's colormap can't be changed.
+ */
+async function resetLayerColormap(uuid) {
+    const layerObj = L_.layers.data[uuid]
+    if (!layerObj) return false
+    const { canChangeColormap, colormapModified } = cogCapabilitiesFor(uuid)
+    if (!canChangeColormap) return false
+    if (!colormapModified) return true
+
+    let keys
+    if (colorByColormapLayer(layerObj)) {
+        keys = ['style']
+        const colorBy = configuredColorBy.get(layerObj)
+        layerObj.style = { ...layerObj.style, colorBy }
+        configuredColorBy.delete(layerObj)
+    } else {
+        keys = [...RUNTIME_COG_COLORMAP_KEYS]
+        keys.forEach((key) => delete layerObj[key])
+    }
+
+    window.mmgisAPI?.emit?.('layers:configChanged', { layerName: uuid, keys })
+    await refreshTileLayer(uuid)
     return true
 }
 
@@ -865,6 +919,12 @@ const L_ = {
                             : setLayerColormap(uuid, { colormap, min, max })
                     }
                 ),
+                // Puts a layer's colormap back to how it was configured. See
+                // resetLayerColormap.
+                window.mmgisAPI.provide('layers:resetColormap', (layerUUID) => {
+                    const uuid = L_.asLayerUUID(layerUUID)
+                    return uuid == null ? false : resetLayerColormap(uuid)
+                }),
                 window.mmgisAPI.provide('layers:isVisible', (layerUUID) => {
                     const uuid = L_.asLayerUUID(layerUUID)
                     return L_.layers.on?.[uuid] === true

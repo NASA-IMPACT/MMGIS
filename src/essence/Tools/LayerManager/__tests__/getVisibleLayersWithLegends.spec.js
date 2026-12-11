@@ -136,10 +136,12 @@ describe('getVisibleLayersWithLegends', () => {
         expect(byId(layers, DISPLACEMENT).cog).toEqual({
             editable: false,
             colormap: 'plasma',
+            modified: false,
         })
         expect(byId(layers, BASEMAP).cog).toEqual({
             editable: true,
             colormap: 'plasma',
+            modified: false,
         })
     })
 

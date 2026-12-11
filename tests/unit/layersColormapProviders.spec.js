@@ -244,6 +244,45 @@ describe('layers:setColormap ramp names', () => {
     })
 })
 
+describe('layers:resetColormap', () => {
+    const isModified = (uuid) => providers['layers:getCogCapabilities'](uuid).colormapModified
+
+    test('a raster drops its runtime colormap and is refreshed without it', async () => {
+        withLayers(RASTER)
+        await providers['layers:setColormap']({ layerUUID: 'Displacement', colormap: 'plasma', min: 2, max: 5 })
+        expect(isModified('Displacement')).toBe(true)
+
+        expect(await providers['layers:resetColormap']('Displacement')).toBe(true)
+
+        expect(L_.layers.data.Displacement.currentCogColormap).toBeUndefined()
+        expect(refreshLayer.mock.lastCall[1].tileOptions).toMatchObject({
+            currentCogColormap: undefined,
+            currentCogMin: undefined,
+            cogColormap: 'viridis',
+        })
+        expect(isModified('Displacement')).toBe(false)
+    })
+
+    test('a vector layer gets its configured colour setting back and is restyled', async () => {
+        withLayers(VECTOR)
+        await providers['layers:setColormap']({ layerUUID: 'PM25', colormap: 'viridis_r', min: 3, max: 5 })
+        await providers['layers:setColormap']({ layerUUID: 'PM25', colormap: 'plasma' })
+        expect(isModified('PM25')).toBe(true)
+
+        expect(await providers['layers:resetColormap']('PM25')).toBe(true)
+
+        expect(L_.layers.data.PM25.style.colorBy).toEqual(COLOR_BY)
+        expect(restyleLayer.mock.lastCall[0].style.colorBy).toEqual(COLOR_BY)
+        expect(isModified('PM25')).toBe(false)
+    })
+
+    test('refuses an unknown layer or one whose colormap cannot change', async () => {
+        withLayers({ name: 'Plain', type: 'vector', style: {} })
+        expect(await providers['layers:resetColormap']('Plain')).toBe(false)
+        expect(await providers['layers:resetColormap']('Nope')).toBe(false)
+    })
+})
+
 describe('layers:getColormaps', () => {
     test('lists the bundled ramps, both directions, for a layer with no service', async () => {
         withLayers(VECTOR)

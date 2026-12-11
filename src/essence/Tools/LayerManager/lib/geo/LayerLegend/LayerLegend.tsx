@@ -44,6 +44,7 @@ export type LayerLegendProps = {
     onOpacityChange?: (layerId: string, opacity: number) => void
     onColormapChange?: (layerId: string, colormap: string) => void
     onRescaleChange?: (layerId: string, min: number, max: number) => void
+    onColormapReset?: (layerId: string) => void
     onZoomToLayer?: (layerId: string) => void
     canZoomToLayer?: (layerId: string) => Promise<boolean>
     onCompareLayer?: (layerId: string) => void
@@ -69,6 +70,7 @@ export function LayerLegend({
     onOpacityChange,
     onColormapChange,
     onRescaleChange,
+    onColormapReset,
     onZoomToLayer,
     canZoomToLayer,
     onCompareLayer,
@@ -574,6 +576,8 @@ export function LayerLegend({
                         units={unit?.label ?? null}
                         onColormapChange={onColormapChange}
                         onRescaleChange={onRescaleChange}
+                        modified={cog.modified}
+                        onReset={onColormapReset}
                     />
                 </FloatingPopover>
             )}
