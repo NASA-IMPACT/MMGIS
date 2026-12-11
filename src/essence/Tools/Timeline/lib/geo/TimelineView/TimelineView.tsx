@@ -686,7 +686,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                 xScale={transformedXScale}
                                 top={headGutter}
                                 bottom={layersBottom}
-                                hidden={isDragging}
                             />
 
                             {/* Current time scrubber */}

@@ -12,8 +12,6 @@ export interface HoverReadoutProps {
     /** Where the guide line starts and ends down the chart. */
     top: number
     bottom: number
-    /** Hides the readout and line, as while the scrubber is dragged. */
-    hidden: boolean
 }
 
 /** The pointer's place over the chart, and the bar under it if any. */
@@ -38,7 +36,9 @@ const READOUT_MAX_WIDTH = 240
  *
  * The time is read at render, so the readout and line follow the view as it
  * zooms under a still pointer. A touch has no hover, and over the scrubber
- * the header already gives its time, so neither shows one.
+ * the header already gives its time, so neither shows one. A scrubber drag
+ * captures the pointer to the scrubber, so the readout stays hidden through
+ * it.
  */
 export const HoverReadout: React.FC<HoverReadoutProps> = ({
     svgRef,
@@ -46,7 +46,6 @@ export const HoverReadout: React.FC<HoverReadoutProps> = ({
     xScale,
     top,
     bottom,
-    hidden,
 }) => {
     const [point, setPoint] = useState<HoverPoint | null>(null)
 
@@ -82,7 +81,7 @@ export const HoverReadout: React.FC<HoverReadoutProps> = ({
         }
     }, [svgRef])
 
-    if (!point || hidden) return null
+    if (!point) return null
 
     const time = timeAtX(point.x)
     const lineX = xScale(time)

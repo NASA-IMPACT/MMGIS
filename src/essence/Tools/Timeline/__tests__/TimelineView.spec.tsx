@@ -1107,17 +1107,32 @@ describe('TimelineView hover readout', () => {
         expect(readout()).toBeNull()
     })
 
-    test('hides while the scrubber is dragged', () => {
+    test('hides through a scrubber drag and returns after it', () => {
         render()
-        move(chart(), 400)
         const head = container.querySelector('g.timeline-scrubber-handle')!
+        const line = () => container.querySelector('.timeline-hover-line')
+        move(chart(), 400)
+        expect(readout()).not.toBeNull()
+
+        // A browser sends every move of a drag to the scrubber, which holds
+        // the pointer captured; jsdom has no capture, so the moves are sent
+        // there directly.
+        move(head, 300)
         act(() => {
             head.dispatchEvent(
                 new PointerEvent('pointerdown', { bubbles: true, clientX: 300, pointerId: 1 }),
             )
         })
-        move(chart(), 420)
-
+        move(head, 420)
         expect(readout()).toBeNull()
+        expect(line()).toBeNull()
+
+        act(() => {
+            head.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, clientX: 420, pointerId: 1 }),
+            )
+        })
+        move(chart(), 500)
+        expect(readout()).not.toBeNull()
     })
 })
