@@ -27,7 +27,7 @@
     border: none;
     padding: 0;
     cursor: pointer;
-    color: var(--theme-color-primary-dark, #0d313d);
+    color: var(--theme-color-primary, #0e7482);
     transition: color 0.2s ease;
 }
 
@@ -54,7 +54,7 @@
     font-weight: 700;
     white-space: nowrap;
     text-align: left;
-    color: var(--theme-color-primary-dark, #0d313d);
+    color: var(--theme-color-primary, #0e7482);
 }
 
 /* Reserve enough room for the widest date each time mode can render, so the

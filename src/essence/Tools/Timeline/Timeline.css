@@ -4,7 +4,7 @@
     height: 100%;
     width: 100%;
     background: var(--theme-color-white, #ffffff);
-    color: var(--theme-color-primary-dark, #0d313d);
+    color: var(--theme-color-primary, #0e7482);
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
     overflow: hidden;
 }
@@ -558,7 +558,7 @@
     border: 1px solid var(--theme-color-base-lighter, #dfe1e2);
     background: var(--theme-color-white, #ffffff);
     box-shadow: 0 4px 16px var(--theme-color-shadow, rgba(0, 0, 0, 0.15));
-    color: var(--theme-color-primary-dark, #0d313d);
+    color: var(--theme-color-primary, #0e7482);
     font-family: var(--theme-font-ui, 'Public Sans', system-ui, -apple-system, sans-serif);
     font-size: 12px;
     line-height: 1.4;
