@@ -589,6 +589,19 @@ describe('useTimelineZoom', () => {
             ])
         })
 
+        test('grows a single instant to the floor about it', () => {
+            render(
+                defaults({
+                    layers: [owned('Instant', '2019-05-01T00:00:00Z', '2019-05-01T00:00:00Z')],
+                })
+            )
+
+            expect(iso(requested[0])).toEqual([
+                '2019-04-29T12:00:00.000Z',
+                '2019-05-02T12:00:00.000Z',
+            ])
+        })
+
         test('keeps a layer naming only its start inside the window', () => {
             const openEnded = layer(
                 'Open',
@@ -606,6 +619,18 @@ describe('useTimelineZoom', () => {
             ])
         })
 
+        test('grows a short open-ended span away from its named start', () => {
+            const openEnded = layer(
+                'Open',
+                nav({ start: new Date('2019-12-30T00:00:00Z'), hasOwnStart: true })
+            )
+            render(defaults({ layers: [openEnded] }))
+
+            expect(iso(requested[0])).toEqual([
+                '2019-12-30T00:00:00.000Z',
+                '2020-01-02T00:00:00.000Z',
+            ])
+        })
     })
 
     test('reports no fit available when no visible layer carries its own bounds', () => {
@@ -904,6 +929,34 @@ describe('useTimelineZoom', () => {
 
             expect(requested.map(iso)).toEqual([
                 ['2019-03-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
+        })
+
+        test('a contraction still in flight on unmount is handed to core', () => {
+            const owned = (name: string, start: string, end: string) =>
+                layer(
+                    name,
+                    nav({
+                        start: new Date(start),
+                        end: new Date(end),
+                        hasOwnStart: true,
+                        hasOwnEnd: true,
+                    })
+                )
+            const late = owned('Late', '2019-06-01T00:00:00Z', '2019-09-01T00:00:00Z')
+            const early = owned('Early', '2018-01-01T00:00:00Z', '2018-06-01T00:00:00Z')
+            const both = win('2018-01-01T00:00:00Z', '2019-09-01T00:00:00Z')
+
+            render(defaults({ bounds: both, layers: [late, early] }))
+            settle()
+            render(defaults({ bounds: both, layers: [late] }))
+            frames(2)
+            expect(requested).toEqual([])
+
+            act(() => root.render(<></>))
+
+            expect(requested.map(iso)).toEqual([
+                ['2019-06-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
             ])
         })
 

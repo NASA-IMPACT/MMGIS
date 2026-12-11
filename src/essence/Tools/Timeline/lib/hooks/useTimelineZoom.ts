@@ -118,21 +118,14 @@ const ownExtent = (layer: LayerTimeData): ViewWindow | null => {
 }
 
 /**
- * The global window the visible layers call for: from the earliest bound a
- * layer names itself to the latest, or null when no layer names one, which
- * leaves the window as it stands.
+ * The global window the visible layers call for: the union of their own
+ * bounds, or null when no layer names one. Borrowed bounds are left out, as
+ * for `ownExtent`, or they would hold the window open for good. A side any
+ * layer leaves open keeps the window's edge where that lies further out.
  *
- * Borrowed bounds are left out, as for `ownExtent`: a borrowed bound is the
- * window's own edge, and counting it would hold the window open for good. A
- * layer's single named bound counts toward both sides, and a side any layer
- * leaves open keeps the edge the window holds where that lies further out. Where the bounds the layers
- * name leave no span between them, the window only opens to take them in.
- * A span shorter than the zoom floor is grown about its centre to the floor,
- * so the view can always open as far as the floor allows.
- *
- * The span is unpadded and read from each layer's drawn boxes, so it is a
- * fixed function of the layers' own bounds: the refetch a change to the
- * window causes finds the same span, and asks for nothing further.
+ * A span shorter than the zoom floor grows to it, away from a lone named
+ * bound or about the centre. The result depends only on the layers' own
+ * bounds, so the refetch a window change causes asks for nothing further.
  */
 const layersWindow = (
     layers: LayerTimeData[],
@@ -145,19 +138,18 @@ const layersWindow = (
     const openStart = owned.some((layer) => !layer.navigation?.hasOwnStart)
     const openEnd = owned.some((layer) => !layer.navigation?.hasOwnEnd)
 
-    const heldStart = held.start.getTime()
-    const heldEnd = held.end.getTime()
     let start = union.start.getTime()
     let end = union.end.getTime()
-    if (openStart) start = Math.min(start, heldStart)
-    if (openEnd) end = Math.max(end, heldEnd)
-    if (start >= end) {
-        start = Math.min(heldStart, start)
-        end = Math.max(heldEnd, end)
-    }
+    if (openStart) start = Math.min(start, held.start.getTime())
+    if (openEnd) end = Math.max(end, held.end.getTime())
+
     if (end - start < minMs) {
-        start = Math.round((start + end) / 2 - minMs / 2)
-        end = start + minMs
+        if (openEnd && !openStart) end = start + minMs
+        else if (openStart && !openEnd) start = end - minMs
+        else {
+            start = Math.round((start + end) / 2 - minMs / 2)
+            end = start + minMs
+        }
     }
     return { start: new Date(start), end: new Date(end) }
 }
@@ -267,26 +259,54 @@ export function useTimelineZoom({
         viewRef.current = view
     }, [view])
 
+    /** Asks for the global window to be set to `target`, unless it is held. */
+    const requestBounds = useCallback((target: ViewWindow) => {
+        if (sameWindow(boundsRef.current, target)) return
+        boundsChangeRef.current(target.start, target.end)
+    }, [])
+
+    /**
+     * A window the layers call for that is narrower than the one held, kept
+     * back until the view has flown inside it so the view is never clamped
+     * into it in a single frame. Requested by the commit that brings the view
+     * to rest, a gesture included.
+     */
+    const contractionRef = useRef<ViewWindow | null>(null)
+    const releaseContraction = useCallback(() => {
+        const target = contractionRef.current
+        if (!target) return
+        contractionRef.current = null
+        requestBounds(target)
+    }, [requestBounds])
+
     // Every action that moves the view ends here; the reconciliation above
     // is the one other writer, and the ref catches up with it in the effect
     // above. Not clamped: a fit's window can lie in a span the render has
     // yet to see, since the window change it asked for lands in the same
     // render as the window, and the reconciliation brings any window into
     // range as part of the render that sees it.
-    //
-    // A commit made with no transition in flight is where the view has come
-    // to rest, which is when a contraction held back for it is released.
-    const commit = useCallback((next: ViewWindow) => {
-        if (!sameWindow(viewRef.current, next)) {
-            viewRef.current = next
-            setViewState(next)
-        }
-        if (!transitionRef.current?.target()) releaseRef.current()
-    }, [])
+    const transitionRef = useRef<ReturnType<typeof useWindowTransition> | null>(
+        null
+    )
+    const commit = useCallback(
+        (next: ViewWindow) => {
+            if (!sameWindow(viewRef.current, next)) {
+                viewRef.current = next
+                setViewState(next)
+            }
+            if (!transitionRef.current?.target()) releaseContraction()
+        },
+        [releaseContraction]
+    )
 
     const transition = useWindowTransition(commit)
-    const transitionRef = useRef<typeof transition | null>(null)
-    transitionRef.current = transition
+    useEffect(() => {
+        transitionRef.current = transition
+    }, [transition])
+
+    // A view left mid-flight on unmount still hands core the window the
+    // layers call for.
+    useEffect(() => releaseContraction, [releaseContraction])
 
     // A gesture is the user's own hand on the view: it takes effect at once,
     // and a transition still running would only fight it.
@@ -339,28 +359,6 @@ export function useTimelineZoom({
         },
         [transition, commit, minMs]
     )
-
-    /** Asks for the global window to be set to `target`, unless it is held. */
-    const requestBounds = useCallback((target: ViewWindow) => {
-        if (sameWindow(boundsRef.current, target)) return
-        boundsChangeRef.current(target.start, target.end)
-    }, [])
-
-    /**
-     * A window the layers call for that is narrower than the one held, kept
-     * back until the view has moved inside it. Committed at once, it would
-     * clamp the view into it in a single frame; held back, the view flies
-     * within the wider window, and the window closes in behind it. Released
-     * by the commit that brings the view to rest, a gesture included.
-     */
-    const contractionRef = useRef<ViewWindow | null>(null)
-    const releaseRef = useRef(() => {})
-    releaseRef.current = () => {
-        const target = contractionRef.current
-        if (!target) return
-        contractionRef.current = null
-        requestBounds(target)
-    }
 
     /** Frames the extents given within `within`, in transition. */
     const frame = useCallback(
