@@ -124,8 +124,8 @@ const ownExtent = (layer: LayerTimeData): ViewWindow | null => {
  *
  * Borrowed bounds are left out, as for `ownExtent`: a borrowed bound is the
  * window's own edge, and counting it would hold the window open for good. A
- * side no layer names keeps the edge the window holds, opened as far as the
- * other side's bound where that lies past it. Where the bounds the layers
+ * layer's single named bound counts toward both sides, and a side any layer
+ * leaves open keeps the edge the window holds where that lies further out. Where the bounds the layers
  * name leave no span between them, the window only opens to take them in.
  * A span shorter than the zoom floor is grown about its centre to the floor,
  * so the view can always open as far as the floor allows.
@@ -141,21 +141,22 @@ const layersWindow = (
 ): ViewWindow | null => {
     let ownStart = Infinity
     let ownEnd = -Infinity
+    let openStart = false
+    let openEnd = false
     for (const layer of layers) {
-        const nav = layer.navigation
-        if (!nav) continue
-        const drawn = drawnExtent(nav)
-        if (nav.hasOwnStart) ownStart = Math.min(ownStart, drawn.start.getTime())
-        if (nav.hasOwnEnd) ownEnd = Math.max(ownEnd, drawn.end.getTime())
+        const own = ownExtent(layer)
+        if (!own) continue
+        ownStart = Math.min(ownStart, own.start.getTime())
+        ownEnd = Math.max(ownEnd, own.end.getTime())
+        if (!layer.navigation?.hasOwnStart) openStart = true
+        if (!layer.navigation?.hasOwnEnd) openEnd = true
     }
-    const hasStart = ownStart !== Infinity
-    const hasEnd = ownEnd !== -Infinity
-    if (!hasStart && !hasEnd) return null
+    if (ownStart === Infinity) return null
 
     const heldStart = held.start.getTime()
     const heldEnd = held.end.getTime()
-    let start = hasStart ? ownStart : Math.min(heldStart, ownEnd)
-    let end = hasEnd ? ownEnd : Math.max(heldEnd, ownStart)
+    let start = openStart ? Math.min(heldStart, ownStart) : ownStart
+    let end = openEnd ? Math.max(heldEnd, ownEnd) : ownEnd
     if (start >= end) {
         start = Math.min(heldStart, start)
         end = Math.max(heldEnd, end)

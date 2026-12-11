@@ -638,6 +638,23 @@ describe('useTimelineZoom', () => {
                 '2019-05-03T00:00:00.000Z',
             ])
         })
+
+        test('keeps a layer naming only its start inside the window', () => {
+            const openEnded = layer(
+                'Open',
+                nav({ start: new Date('2019-10-01T00:00:00Z'), hasOwnStart: true })
+            )
+            render(
+                defaults({
+                    layers: [openEnded, owned('Closed', '2019-02-01T00:00:00Z', '2019-04-01T00:00:00Z')],
+                })
+            )
+
+            expect(iso(requested[0])).toEqual([
+                '2019-02-01T00:00:00.000Z',
+                '2019-12-31T00:00:00.000Z',
+            ])
+        })
     })
 
     test('reports no fit available when no visible layer carries its own bounds', () => {

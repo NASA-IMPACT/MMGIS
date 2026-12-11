@@ -199,8 +199,9 @@ export function drawnExtent(nav: LayerNavigation): { start: Date; end: Date } {
 /**
  * The first and last instants any of the layers given holds data at: the
  * earliest start and the latest end a layer names itself, its first and last
- * stop when it is sparse. Either side is null when no layer names it, since a
- * bound completed from the timeline's window says nothing about the data.
+ * stop when it is sparse. A side is null when no layer names it, or when a
+ * layer naming only its other bound leaves it open, since the data then runs
+ * to the timeline's window edge.
  */
 export function dataBounds(navs: (LayerNavigation | null | undefined)[]): {
     first: Date | null
@@ -208,12 +209,16 @@ export function dataBounds(navs: (LayerNavigation | null | undefined)[]): {
 } {
     let first: Date | null = null
     let last: Date | null = null
+    let openStart = false
+    let openEnd = false
     navs.forEach((nav) => {
-        if (!nav) return
-        if (nav.hasOwnStart && (!first || nav.start < first)) first = nav.start
-        if (nav.hasOwnEnd && (!last || nav.end > last)) last = nav.end
+        if (!nav || (!nav.hasOwnStart && !nav.hasOwnEnd)) return
+        if (!nav.hasOwnStart) openStart = true
+        else if (!first || nav.start < first) first = nav.start
+        if (!nav.hasOwnEnd) openEnd = true
+        else if (!last || nav.end > last) last = nav.end
     })
-    return { first, last }
+    return { first: openStart ? null : first, last: openEnd ? null : last }
 }
 
 /**
