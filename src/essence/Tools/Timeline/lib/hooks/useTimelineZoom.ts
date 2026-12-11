@@ -9,6 +9,7 @@ import {
     revealWindow,
     sameWindow,
     sliderToWindow,
+    unionOf,
     windowToSlider,
     zoomAround,
     type ViewWindow,
@@ -139,24 +140,18 @@ const layersWindow = (
     held: ViewWindow,
     minMs: number
 ): ViewWindow | null => {
-    let ownStart = Infinity
-    let ownEnd = -Infinity
-    let openStart = false
-    let openEnd = false
-    for (const layer of layers) {
-        const own = ownExtent(layer)
-        if (!own) continue
-        ownStart = Math.min(ownStart, own.start.getTime())
-        ownEnd = Math.max(ownEnd, own.end.getTime())
-        if (!layer.navigation?.hasOwnStart) openStart = true
-        if (!layer.navigation?.hasOwnEnd) openEnd = true
-    }
-    if (ownStart === Infinity) return null
+    const owned = layers.filter((layer) => ownExtent(layer) !== null)
+    const union = unionOf(owned.map(ownExtent) as ViewWindow[])
+    if (!union) return null
+    const openStart = owned.some((layer) => !layer.navigation?.hasOwnStart)
+    const openEnd = owned.some((layer) => !layer.navigation?.hasOwnEnd)
 
     const heldStart = held.start.getTime()
     const heldEnd = held.end.getTime()
-    let start = openStart ? Math.min(heldStart, ownStart) : ownStart
-    let end = openEnd ? Math.max(heldEnd, ownEnd) : ownEnd
+    let start = union.start.getTime()
+    let end = union.end.getTime()
+    if (openStart) start = Math.min(start, heldStart)
+    if (openEnd) end = Math.max(end, heldEnd)
     if (start >= end) {
         start = Math.min(heldStart, start)
         end = Math.max(heldEnd, end)
@@ -432,18 +427,7 @@ export function useTimelineZoom({
     const applyFit = useCallback(
         (extents: ViewWindow[]) => {
             if (extents.length === 0) return
-
-            const held = boundsRef.current
-            let unionStart = Infinity
-            let unionEnd = -Infinity
-            for (const extent of extents) {
-                unionStart = Math.min(unionStart, extent.start.getTime())
-                unionEnd = Math.max(unionEnd, extent.end.getTime())
-            }
-            const target: ViewWindow = {
-                start: new Date(Math.min(unionStart, held.start.getTime())),
-                end: new Date(Math.max(unionEnd, held.end.getTime())),
-            }
+            const target = unionOf([...extents, boundsRef.current]) as ViewWindow
 
             requestBounds(target)
             frame(extents, target)
@@ -493,12 +477,9 @@ export function useTimelineZoom({
             const held = boundsRef.current
             const target = layersWindow(layers, held, minMs)
             if (target) {
-                const opened: ViewWindow = prefersReducedMotion()
+                const opened = prefersReducedMotion()
                     ? target
-                    : {
-                          start: target.start < held.start ? target.start : held.start,
-                          end: target.end > held.end ? target.end : held.end,
-                      }
+                    : (unionOf([held, target]) as ViewWindow)
                 requestBounds(opened)
                 if (!sameWindow(opened, target)) {
                     contractionRef.current = target
