@@ -1,4 +1,4 @@
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -69,10 +69,26 @@ describe('useTimelineZoom', () => {
     let api: TimelineZoom
     let requested: ViewWindow[]
 
+    // Holds the global window as the adapter does: a request takes effect in
+    // the batch it is made in, and a `bounds` passed in stands for core's
+    // commit.
     const Harness: React.FC<{ options: UseTimelineZoomOptions }> = ({
         options,
     }) => {
-        api = useTimelineZoom(options)
+        const [given, setGiven] = useState(options.bounds)
+        const [held, setHeld] = useState(options.bounds)
+        if (given !== options.bounds) {
+            setGiven(options.bounds)
+            setHeld(options.bounds)
+        }
+        api = useTimelineZoom({
+            ...options,
+            bounds: held,
+            onBoundsChange: (start, end) => {
+                options.onBoundsChange(start, end)
+                setHeld({ start, end })
+            },
+        })
         return null
     }
 
@@ -253,29 +269,6 @@ describe('useTimelineZoom', () => {
             expect(requested).toHaveLength(1)
         })
 
-        test('holds a widened fit across re-renders that echo the old window as a fresh object', () => {
-            // Between the widen going out and core committing it, the parent
-            // re-renders for unrelated reasons — a scrubber tick, say — with
-            // the old window rebuilt as a new object of equal value. The fit
-            // must not be snapped back inside that stale window.
-            render(defaults({ layers: [reaching()] }))
-            const fitted = iso(api.view)
-            expect(api.view.start.getTime()).toBeLessThan(
-                BOUNDS.start.getTime()
-            )
-
-            render(
-                defaults({
-                    bounds: { start: new Date(BOUNDS.start), end: new Date(BOUNDS.end) },
-                    layers: [reaching()],
-                    currentTime: new Date('2019-07-01T00:00:01Z'),
-                })
-            )
-
-            expect(iso(api.view)).toEqual(fitted)
-            expect(requested).toHaveLength(1)
-        })
-
         test('holds a widened fit through a development-mode effect replay', () => {
             // StrictMode runs every effect twice on mount. The replay must
             // neither emit a second widen nor queue a clamp against the window
@@ -298,34 +291,9 @@ describe('useTimelineZoom', () => {
             ])
         })
 
-        test('reads the slider against the widened span before core commits it', () => {
-            // Until core echoes the widen, the prop still carries the old
-            // window. The slider position has to describe the view within the
-            // span the fit was made for, or it reports a position the view is
-            // not at.
-            const wide = layer(
-                'Sea Ice',
-                nav({
-                    start: new Date('2018-06-01T00:00:00Z'),
-                    end: new Date('2018-09-01T00:00:00Z'),
-                    hasOwnStart: true,
-                    hasOwnEnd: true,
-                })
-            )
-            render(defaults({ layers: [wide] }))
-            expect(requested).toHaveLength(1)
-
-            const againstWidened = windowToSlider(api.view, requested[0], 3 * DAY)
-            const againstStale = windowToSlider(api.view, BOUNDS, 3 * DAY)
-            expect(againstWidened).not.toBeCloseTo(againstStale, 3)
-            expect(api.sliderValue).toBeCloseTo(againstWidened, 10)
-        })
-
         test('lets a later narrowing by core stand once it has committed the widen', () => {
-            // The pending widen is only a bridge to core's commit. Once the
-            // window covers it, a narrower window arriving afterwards is
-            // core's decision, and the view is brought inside it rather than
-            // held out in a span the hook once asked for.
+            // A narrower window committed by core is core's decision: the
+            // view is brought inside it.
             render(defaults({ layers: [reaching()] }))
             const committed = requested[0]
             render(defaults({ bounds: committed, layers: [reaching()] }))
@@ -608,24 +576,6 @@ describe('useTimelineZoom', () => {
             expect(iso(api.view)).toEqual(manual)
         })
 
-        test('holds a second request made before core commits the first', () => {
-            // The layers set the window, and a fit on demand reaches past it
-            // before core has answered. The second request is made against
-            // the window core holds, so it stays in force until core moves.
-            render(defaults({ layers: [late()] }))
-            act(() =>
-                api.fitToLayer(
-                    owned('Archive', '2018-01-01T00:00:00Z', '2018-03-01T00:00:00Z')
-                )
-            )
-
-            expect(iso(requested[1])).toEqual([
-                '2018-01-01T00:00:00.000Z',
-                '2019-09-01T00:00:00.000Z',
-            ])
-            expect(api.view.start.toISOString()).toBe('2018-01-01T00:00:00.000Z')
-        })
-
         test('grows a window shorter than the floor about its centre', () => {
             render(
                 defaults({
@@ -655,6 +605,7 @@ describe('useTimelineZoom', () => {
                 '2019-12-31T00:00:00.000Z',
             ])
         })
+
     })
 
     test('reports no fit available when no visible layer carries its own bounds', () => {
@@ -932,6 +883,28 @@ describe('useTimelineZoom', () => {
                 ['2019-06-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
             ])
             expect(iso(api.view)).toEqual(iso(requested[0]))
+        })
+
+        test('a window that grows and shrinks with nothing to fly is set in one request', () => {
+            const held = win('2018-01-01T00:00:00Z', '2019-06-01T00:00:00Z')
+            render(defaults({ bounds: held }))
+            act(() => api.toggleAutoFit())
+            act(() => api.setView(win('2019-04-01T00:00:00Z', '2019-05-01T00:00:00Z')))
+
+            const mid = layer(
+                'Mid',
+                nav({
+                    start: new Date('2019-03-01T00:00:00Z'),
+                    end: new Date('2019-09-01T00:00:00Z'),
+                    hasOwnStart: true,
+                    hasOwnEnd: true,
+                })
+            )
+            render(defaults({ bounds: held, layers: [mid] }))
+
+            expect(requested.map(iso)).toEqual([
+                ['2019-03-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
         })
 
         test('a fit made on mount survives a development-mode effect replay', () => {

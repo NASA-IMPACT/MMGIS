@@ -15,7 +15,6 @@ import {
     type ViewWindow,
 } from '../utils/zoomWindow'
 import { useWindowTransition } from './useWindowTransition'
-import { prefersReducedMotion } from '../utils/reducedMotion'
 
 /** How much of the union's span a fit leaves clear at each edge. */
 const PAD_FRACTION = 0.04
@@ -224,44 +223,15 @@ export function useTimelineZoom({
     }))
     const [autoFit, setAutoFit] = useState(true)
 
-    /**
-     * A window this hook has asked for and core has not yet committed, with
-     * the window held when it was asked for. Until the held window moves, the
-     * span the view may occupy is the one asked for, so a fit made for it is
-     * in range from the render it lands in, and the slider and buttons read
-     * against the span the fit was made for rather than the one core still
-     * holds. Any move of the held window supersedes it: that is core's
-     * commit, of this request or of another, and is not masked.
-     */
-    const [pending, setPending] = useState<{
-        window: ViewWindow
-        fromStartMs: number
-        fromEndMs: number
-    } | null>(null)
-
     // The global window is tracked by value, not by the identity of the object
     // carrying it: the parent may rebuild an unchanged window as a fresh
     // object on any render, and that is not a change to the span.
     const boundsStartMs = bounds.start.getTime()
     const boundsEndMs = bounds.end.getTime()
-    const pendingHeld =
-        pending !== null &&
-        pending.fromStartMs === boundsStartMs &&
-        pending.fromEndMs === boundsEndMs
-    const effectiveStartMs = pendingHeld
-        ? pending.window.start.getTime()
-        : boundsStartMs
-    const effectiveEndMs = pendingHeld
-        ? pending.window.end.getTime()
-        : boundsEndMs
-    const effectiveBounds = useMemo<ViewWindow>(
-        () => ({ start: new Date(effectiveStartMs), end: new Date(effectiveEndMs) }),
-        [effectiveStartMs, effectiveEndMs]
+    const heldBounds = useMemo<ViewWindow>(
+        () => ({ start: new Date(boundsStartMs), end: new Date(boundsEndMs) }),
+        [boundsStartMs, boundsEndMs]
     )
-
-    useEffect(() => {
-        if (pending && !pendingHeld) setPending(null)
-    }, [pending, pendingHeld])
 
     // The span can move under the view — core commits a window, or a fit opens
     // one out — so the view is brought back into range as part of the render
@@ -270,23 +240,17 @@ export function useTimelineZoom({
     // replay from queueing a clamp against the span of the render before a
     // fit, which would land after the fit and undo it. This settles in one
     // pass because clamping an already-clamped window returns it unchanged.
-    const inRange = clampWindow(view, effectiveBounds, minMs)
+    const inRange = clampWindow(view, heldBounds, minMs)
     if (!sameWindow(view, inRange)) setViewState(inRange)
 
     // Read by callbacks and updaters that must not be rebuilt on every
     // scrubber frame or every echo of the window from core.
-    const boundsRef = useRef(effectiveBounds)
-    // The window core holds, without any pending request laid over it: what
-    // a request is recorded against.
-    const committedRef = useRef(bounds)
+    const boundsRef = useRef(heldBounds)
     const currentTimeRef = useRef(currentTime)
     const boundsChangeRef = useRef(onBoundsChange)
     useEffect(() => {
-        boundsRef.current = effectiveBounds
-    }, [effectiveBounds])
-    useEffect(() => {
-        committedRef.current = bounds
-    }, [bounds])
+        boundsRef.current = heldBounds
+    }, [heldBounds])
     useEffect(() => {
         currentTimeRef.current = currentTime
     }, [currentTime])
@@ -376,19 +340,9 @@ export function useTimelineZoom({
         [transition, commit, minMs]
     )
 
-    /**
-     * Asks for the global window to be set to `target`, unless it is the
-     * window already held. The request is held as pending against the window
-     * it was made from, so the view can be placed in it before core commits.
-     */
+    /** Asks for the global window to be set to `target`, unless it is held. */
     const requestBounds = useCallback((target: ViewWindow) => {
         if (sameWindow(boundsRef.current, target)) return
-        const committed = committedRef.current
-        setPending({
-            window: target,
-            fromStartMs: committed.start.getTime(),
-            fromEndMs: committed.end.getTime(),
-        })
         boundsChangeRef.current(target.start, target.end)
     }, [])
 
@@ -463,45 +417,34 @@ export function useTimelineZoom({
     // window where the last one put it. Navigating a layer past the window
     // opens it until the layer set next changes.
     //
-    // A window that grows is opened at once, so the view can fly out into
-    // it. A side that shrinks is closed only once the view has come to rest
-    // inside it: the fit, or with auto-fit disarmed the view slid inside it,
-    // flies first, and `contractionRef` holds the rest of the change. Under
-    // reduced motion nothing flies, and the window is set in one request.
+    // A side that shrinks closes only once the view has flown inside it;
+    // when nothing flies, the window is set in one request.
     useEffect(() => {
-        let within = boundsRef.current
-        let contracting = false
+        let target: ViewWindow | null = null
         if (windowSignatureRef.current !== signature) {
             windowSignatureRef.current = signature
             contractionRef.current = null
-            const held = boundsRef.current
-            const target = layersWindow(layers, held, minMs)
-            if (target) {
-                const opened = prefersReducedMotion()
-                    ? target
-                    : (unionOf([held, target]) as ViewWindow)
-                requestBounds(opened)
-                if (!sameWindow(opened, target)) {
-                    contractionRef.current = target
-                    contracting = true
-                }
-                within = target
-            }
+            target = layersWindow(layers, boundsRef.current, minMs)
         }
 
         if (autoFit && fittedSignatureRef.current !== signature) {
             fittedSignatureRef.current = signature
-            frame(ownExtents, within)
-        } else if (contracting) {
+            frame(ownExtents, target ?? boundsRef.current)
+        } else if (target) {
             const origin = transition.target() ?? viewRef.current
-            const inside = clampWindow(origin, within, minMs)
+            const inside = clampWindow(origin, target, minMs)
             if (!sameWindow(origin, inside)) {
                 transition.animateTo(viewRef.current, inside)
             }
         }
 
-        if (contractionRef.current && !transition.target()) {
-            releaseRef.current()
+        if (!target) return
+        const opened = unionOf([boundsRef.current, target]) as ViewWindow
+        if (transition.target() && !sameWindow(opened, target)) {
+            contractionRef.current = target
+            requestBounds(opened)
+        } else {
+            requestBounds(target)
         }
     }, [
         autoFit,
@@ -570,11 +513,11 @@ export function useTimelineZoom({
         pendingRevealRef.current = null
 
         const origin = transition.target() ?? viewRef.current
-        const next = revealWindow(origin, at, effectiveBounds, minMs)
+        const next = revealWindow(origin, at, heldBounds, minMs)
         if (next === origin || sameWindow(next, origin)) return
 
         transition.animateTo(viewRef.current, next)
-    }, [revealRequest, effectiveBounds, transition, minMs])
+    }, [revealRequest, heldBounds, transition, minMs])
 
     /**
      * Records standing intent, not the last action: a manual zoom holds the
@@ -592,11 +535,11 @@ export function useTimelineZoom({
     }, [autoFit])
 
     const sliderValue = useMemo(
-        () => windowToSlider(view, effectiveBounds, minMs),
-        [view, effectiveBounds, minMs]
+        () => windowToSlider(view, heldBounds, minMs),
+        [view, heldBounds, minMs]
     )
 
-    const canZoom = effectiveEndMs - effectiveStartMs > minMs
+    const canZoom = boundsEndMs - boundsStartMs > minMs
 
     return {
         view,
