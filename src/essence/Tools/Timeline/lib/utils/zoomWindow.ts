@@ -249,6 +249,18 @@ export function sliderToWindow(
     return windowAtSpan(win, span, anchor, bounds, minMs)
 }
 
+/** The earliest start to the latest end of the windows given, or null for none. */
+export function unionOf(windows: ViewWindow[]): ViewWindow | null {
+    if (windows.length === 0) return null
+    let start = Infinity
+    let end = -Infinity
+    for (const win of windows) {
+        start = Math.min(start, win.start.getTime())
+        end = Math.max(end, win.end.getTime())
+    }
+    return { start: new Date(start), end: new Date(end) }
+}
+
 /**
  * The window framing every extent given, padded by `padFraction` of the
  * union's span on each side so bars do not butt against the chart's edges.
@@ -266,18 +278,12 @@ export function fitWindow(
     minMs: number,
     padFraction: number
 ): ViewWindow | null {
-    if (extents.length === 0) return null
-
-    let start = Infinity
-    let end = -Infinity
-    for (const extent of extents) {
-        start = Math.min(start, extent.start.getTime())
-        end = Math.max(end, extent.end.getTime())
-    }
+    const union = unionOf(extents)
+    if (!union) return null
 
     // A reversed extent leaves start after end; framed forwards all the same.
-    const earliest = Math.min(start, end)
-    const latest = Math.max(start, end)
+    const earliest = Math.min(union.start.getTime(), union.end.getTime())
+    const latest = Math.max(union.start.getTime(), union.end.getTime())
     const room = Math.min(
         earliest - bounds.start.getTime(),
         bounds.end.getTime() - latest

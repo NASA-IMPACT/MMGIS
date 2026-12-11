@@ -14,6 +14,7 @@ vi.hoisted(() => {
 import {
     navigateLayer,
     resolveLayerNavigation,
+    dataBounds,
     drawnExtent,
     revealEnd,
     revealStart,
@@ -819,6 +820,33 @@ describe('drawnExtent', () => {
         expect(nav.end.toISOString()).toBe('2020-06-05T00:00:00.000Z')
         expect(start.toISOString()).toBe('2020-01-01T00:00:00.000Z')
         expect(end.toISOString()).toBe('2020-12-31T23:59:59.999Z')
+    })
+})
+
+describe('dataBounds', () => {
+    const iso = (d: Date | null) => d?.toISOString() ?? null
+
+    test('spans the earliest start to the latest end the layers name', () => {
+        const bounds = dataBounds([
+            resolve({ enabled: true, dataStartTime: '2019-01-01T00:00:00Z', dataEndTime: '2019-06-01T00:00:00Z' }),
+            resolve({ enabled: true, dataStartTime: '2020-01-01T00:00:00Z', dataEndTime: '2020-06-01T00:00:00Z' }),
+            null,
+        ])
+        expect([iso(bounds.first), iso(bounds.last)]).toEqual([
+            '2019-01-01T00:00:00.000Z',
+            '2020-06-01T00:00:00.000Z',
+        ])
+    })
+
+    test('leaves a side open when a layer naming only its other bound runs past the rest', () => {
+        const bounds = dataBounds([
+            resolve({ enabled: true, dataStartTime: '2021-01-01T00:00:00Z' }),
+            resolve({ enabled: true, dataStartTime: '2019-01-01T00:00:00Z', dataEndTime: '2019-06-01T00:00:00Z' }),
+        ])
+        expect([iso(bounds.first), iso(bounds.last)]).toEqual([
+            '2019-01-01T00:00:00.000Z',
+            null,
+        ])
     })
 })
 

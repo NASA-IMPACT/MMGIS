@@ -413,18 +413,26 @@ describe('DateSelector Today', () => {
         ])
     })
 
-    test('stays enabled while now is outside the range', () => {
+    test('is disabled while now is outside the range', () => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-09-22T00:00:30Z'))
         render(true)
 
+        expect(todayButton()!.disabled).toBe(true)
+    })
+
+    test('does nothing when the clock has passed the range since it rendered', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2024-12-31T23:58:30Z'))
+        render(true)
         expect(todayButton()!.disabled).toBe(false)
+
+        vi.setSystemTime(new Date('2025-01-01T00:00:30Z'))
         act(() => {
             todayButton()!.click()
         })
-        expect(picked.map((date) => date.toISOString())).toEqual([
-            '2026-09-22T00:00:00.000Z',
-        ])
+
+        expect(picked).toEqual([])
     })
 })
 

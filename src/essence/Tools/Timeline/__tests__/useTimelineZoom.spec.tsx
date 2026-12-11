@@ -1,4 +1,4 @@
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -67,12 +67,28 @@ describe('useTimelineZoom', () => {
     let container: HTMLElement
     let root: Root
     let api: TimelineZoom
-    let widened: ViewWindow[]
+    let requested: ViewWindow[]
 
+    // Holds the global window as the adapter does: a request takes effect in
+    // the batch it is made in, and a `bounds` passed in stands for core's
+    // commit.
     const Harness: React.FC<{ options: UseTimelineZoomOptions }> = ({
         options,
     }) => {
-        api = useTimelineZoom(options)
+        const [given, setGiven] = useState(options.bounds)
+        const [held, setHeld] = useState(options.bounds)
+        if (given !== options.bounds) {
+            setGiven(options.bounds)
+            setHeld(options.bounds)
+        }
+        api = useTimelineZoom({
+            ...options,
+            bounds: held,
+            onBoundsChange: (start, end) => {
+                options.onBoundsChange(start, end)
+                setHeld({ start, end })
+            },
+        })
         return null
     }
 
@@ -83,7 +99,7 @@ describe('useTimelineZoom', () => {
         layers: [],
         currentTime: CURRENT,
         granularity: 'DAY' as TimeMode,
-        onBoundsWiden: (start, end) => widened.push({ start, end }),
+        onBoundsChange: (start, end) => requested.push({ start, end }),
         ...over,
     })
 
@@ -113,7 +129,7 @@ describe('useTimelineZoom', () => {
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
-        widened = []
+        requested = []
         api = undefined as unknown as TimelineZoom
     })
 
@@ -214,9 +230,16 @@ describe('useTimelineZoom', () => {
             })
         )
 
-        // Fit to a single instant: widened to the floor about that instant.
+        // The window contracts onto the named start and keeps the end it
+        // holds, and the fit to that single instant is the floor at the
+        // window's start.
+        expect(requested).toHaveLength(1)
+        expect(iso(requested[0])).toEqual([
+            '2019-03-01T00:00:00.000Z',
+            BOUNDS.end.toISOString(),
+        ])
         expect(span(api.view)).toBe(3 * DAY)
-        expect(api.view.start.toISOString()).toBe('2019-02-27T12:00:00.000Z')
+        expect(api.view.start.toISOString()).toBe('2019-03-01T00:00:00.000Z')
     })
 
     describe('widening to reach a layer', () => {
@@ -225,9 +248,9 @@ describe('useTimelineZoom', () => {
             // follows completes the borrowed end to the new window edge, which
             // never entered the union, so there is nothing to widen to again.
             render(defaults({ layers: [reaching()] }))
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
 
-            const widerBounds = widened[0]
+            const widerBounds = requested[0]
             expect(widerBounds.start.toISOString()).toBe(
                 '2018-06-01T00:00:00.000Z'
             )
@@ -243,30 +266,7 @@ describe('useTimelineZoom', () => {
             )
             render(defaults({ bounds: widerBounds, layers: [refetched] }))
 
-            expect(widened).toHaveLength(1)
-        })
-
-        test('holds a widened fit across re-renders that echo the old window as a fresh object', () => {
-            // Between the widen going out and core committing it, the parent
-            // re-renders for unrelated reasons — a scrubber tick, say — with
-            // the old window rebuilt as a new object of equal value. The fit
-            // must not be snapped back inside that stale window.
-            render(defaults({ layers: [reaching()] }))
-            const fitted = iso(api.view)
-            expect(api.view.start.getTime()).toBeLessThan(
-                BOUNDS.start.getTime()
-            )
-
-            render(
-                defaults({
-                    bounds: { start: new Date(BOUNDS.start), end: new Date(BOUNDS.end) },
-                    layers: [reaching()],
-                    currentTime: new Date('2019-07-01T00:00:01Z'),
-                })
-            )
-
-            expect(iso(api.view)).toEqual(fitted)
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
         })
 
         test('holds a widened fit through a development-mode effect replay', () => {
@@ -282,7 +282,7 @@ describe('useTimelineZoom', () => {
                 )
             })
 
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
             // The floor-span window about the layer's start, clamped inside
             // the widened span, which begins exactly at that start.
             expect(iso(api.view)).toEqual([
@@ -291,36 +291,11 @@ describe('useTimelineZoom', () => {
             ])
         })
 
-        test('reads the slider against the widened span before core commits it', () => {
-            // Until core echoes the widen, the prop still carries the old
-            // window. The slider position has to describe the view within the
-            // span the fit was made for, or it reports a position the view is
-            // not at.
-            const wide = layer(
-                'Sea Ice',
-                nav({
-                    start: new Date('2018-06-01T00:00:00Z'),
-                    end: new Date('2018-09-01T00:00:00Z'),
-                    hasOwnStart: true,
-                    hasOwnEnd: true,
-                })
-            )
-            render(defaults({ layers: [wide] }))
-            expect(widened).toHaveLength(1)
-
-            const againstWidened = windowToSlider(api.view, widened[0], 3 * DAY)
-            const againstStale = windowToSlider(api.view, BOUNDS, 3 * DAY)
-            expect(againstWidened).not.toBeCloseTo(againstStale, 3)
-            expect(api.sliderValue).toBeCloseTo(againstWidened, 10)
-        })
-
         test('lets a later narrowing by core stand once it has committed the widen', () => {
-            // The pending widen is only a bridge to core's commit. Once the
-            // window covers it, a narrower window arriving afterwards is
-            // core's decision, and the view is brought inside it rather than
-            // held out in a span the hook once asked for.
+            // A narrower window committed by core is core's decision: the
+            // view is brought inside it.
             render(defaults({ layers: [reaching()] }))
-            const committed = widened[0]
+            const committed = requested[0]
             render(defaults({ bounds: committed, layers: [reaching()] }))
             expect(api.view.start.getTime()).toBeLessThan(
                 BOUNDS.start.getTime()
@@ -382,8 +357,8 @@ describe('useTimelineZoom', () => {
 
             render(defaults({ layers: [listed] }))
 
-            expect(widened).toHaveLength(1)
-            expect(widened[0].start.toISOString()).toBe(
+            expect(requested).toHaveLength(1)
+            expect(requested[0].start.toISOString()).toBe(
                 '2018-11-05T00:00:00.000Z'
             )
             expect(api.view.start.getTime()).toBeLessThanOrEqual(
@@ -394,8 +369,8 @@ describe('useTimelineZoom', () => {
             // so the refetch the widen causes finds the same union and has
             // nothing further to widen to.
             const fitted = iso(api.view)
-            render(defaults({ bounds: widened[0], layers: [listed] }))
-            expect(widened).toHaveLength(1)
+            render(defaults({ bounds: requested[0], layers: [listed] }))
+            expect(requested).toHaveLength(1)
             expect(iso(api.view)).toEqual(fitted)
         })
     })
@@ -472,13 +447,12 @@ describe('useTimelineZoom', () => {
 
         render(defaults({ layers: [first, second] }))
 
-        // The union now spans both layers, padded by 4% of its own span.
-        expect(api.view.start.getTime()).toBeLessThan(
-            new Date('2019-03-01T00:00:00Z').getTime()
-        )
-        expect(api.view.end.getTime()).toBeGreaterThan(
-            new Date('2019-09-01T00:00:00Z').getTime()
-        )
+        // The window is set to the union of both layers, and the view is
+        // refitted to all of it.
+        expect(iso(api.view)).toEqual([
+            '2019-03-01T00:00:00.000Z',
+            '2019-09-01T00:00:00.000Z',
+        ])
     })
 
     describe('the auto-fit toggle', () => {
@@ -499,7 +473,7 @@ describe('useTimelineZoom', () => {
 
             act(() => api.toggleAutoFit())
             expect(api.autoFit).toBe(false)
-            act(() => api.zoomOut())
+            act(() => api.zoomIn())
             const manual = iso(api.view)
             expect(manual).not.toEqual(fitted)
 
@@ -516,13 +490,146 @@ describe('useTimelineZoom', () => {
             const fitted = iso(api.view)
 
             act(() => api.toggleAutoFit())
-            act(() => api.zoomOut())
+            act(() => api.zoomIn())
             expect(iso(api.view)).not.toEqual(fitted)
 
             act(() => api.toggleAutoFit())
 
             expect(api.autoFit).toBe(true)
             expect(iso(api.view)).toEqual(fitted)
+        })
+    })
+
+    describe('the global window following the layers', () => {
+        const owned = (name: string, start: string, end: string) =>
+            layer(
+                name,
+                nav({
+                    start: new Date(start),
+                    end: new Date(end),
+                    hasOwnStart: true,
+                    hasOwnEnd: true,
+                })
+            )
+        const late = () =>
+            owned('Late', '2019-06-01T00:00:00Z', '2019-09-01T00:00:00Z')
+        const early = () =>
+            owned('Early', '2018-01-01T00:00:00Z', '2018-06-01T00:00:00Z')
+
+        test('expands to a layer reaching past it, and contracts once that layer is gone', () => {
+            render(defaults({ layers: [late()] }))
+            expect(iso(requested[0])).toEqual([
+                '2019-06-01T00:00:00.000Z',
+                '2019-09-01T00:00:00.000Z',
+            ])
+
+            render(defaults({ bounds: requested[0], layers: [late(), early()] }))
+            expect(iso(requested[1])).toEqual([
+                '2018-01-01T00:00:00.000Z',
+                '2019-09-01T00:00:00.000Z',
+            ])
+
+            render(defaults({ bounds: requested[1], layers: [late()] }))
+            expect(requested).toHaveLength(3)
+            expect(iso(requested[2])).toEqual([
+                '2019-06-01T00:00:00.000Z',
+                '2019-09-01T00:00:00.000Z',
+            ])
+        })
+
+        test('asks nothing further once the window matches the layers', () => {
+            // The refetch a window change causes rebuilds the layers with
+            // the same bounds of their own, so the window is already theirs.
+            render(defaults({ layers: [late()] }))
+            render(defaults({ bounds: requested[0], layers: [late()] }))
+            render(defaults({ bounds: requested[0], layers: [late()] }))
+
+            expect(requested).toHaveLength(1)
+        })
+
+        test('keeps its bounds when no layer names any of its own', () => {
+            render(defaults({ layers: [late()] }))
+            render(defaults({ bounds: requested[0], layers: [layer('Basemap')] }))
+
+            expect(requested).toHaveLength(1)
+            expect(iso(api.view)).toEqual(iso(requested[0]))
+        })
+
+        test('follows the layers with auto-fit disarmed, leaving the view where the user put it', () => {
+            render(defaults({ layers: [late(), early()] }))
+            const wide = requested[0]
+            render(defaults({ bounds: wide, layers: [late(), early()] }))
+
+            act(() => api.toggleAutoFit())
+            act(() =>
+                api.setView(win('2019-07-01T00:00:00Z', '2019-08-01T00:00:00Z'))
+            )
+            const manual = iso(api.view)
+
+            render(defaults({ bounds: wide, layers: [late()] }))
+
+            expect(requested).toHaveLength(2)
+            expect(iso(requested[1])).toEqual([
+                '2019-06-01T00:00:00.000Z',
+                '2019-09-01T00:00:00.000Z',
+            ])
+            expect(iso(api.view)).toEqual(manual)
+        })
+
+        test('grows a window shorter than the floor about its centre', () => {
+            render(
+                defaults({
+                    layers: [owned('Brief', '2019-05-01T00:00:00Z', '2019-05-02T00:00:00Z')],
+                })
+            )
+
+            expect(iso(requested[0])).toEqual([
+                '2019-04-30T00:00:00.000Z',
+                '2019-05-03T00:00:00.000Z',
+            ])
+        })
+
+        test('grows a single instant to the floor about it', () => {
+            render(
+                defaults({
+                    layers: [owned('Instant', '2019-05-01T00:00:00Z', '2019-05-01T00:00:00Z')],
+                })
+            )
+
+            expect(iso(requested[0])).toEqual([
+                '2019-04-29T12:00:00.000Z',
+                '2019-05-02T12:00:00.000Z',
+            ])
+        })
+
+        test('keeps a layer naming only its start inside the window', () => {
+            const openEnded = layer(
+                'Open',
+                nav({ start: new Date('2019-10-01T00:00:00Z'), hasOwnStart: true })
+            )
+            render(
+                defaults({
+                    layers: [openEnded, owned('Closed', '2019-02-01T00:00:00Z', '2019-04-01T00:00:00Z')],
+                })
+            )
+
+            expect(iso(requested[0])).toEqual([
+                '2019-02-01T00:00:00.000Z',
+                '2019-12-31T00:00:00.000Z',
+            ])
+        })
+
+        test('grows a short open-ended span away from its named start', () => {
+            const openEnded = layer(
+                'Open',
+                nav({ start: new Date('2019-12-30T00:00:00Z'), hasOwnStart: true })
+            )
+            render(defaults({ layers: [openEnded] }))
+
+            expect(iso(requested[0])).toEqual([
+                '2019-12-30T00:00:00.000Z',
+                '2020-01-02T00:00:00.000Z',
+            ])
         })
     })
 
@@ -533,7 +640,7 @@ describe('useTimelineZoom', () => {
         const held = iso(api.view)
         act(() => api.fitToLayers())
         expect(iso(api.view)).toEqual(held)
-        expect(widened).toEqual([])
+        expect(requested).toEqual([])
     })
 
     test('frames one layer on demand, widening the window to reach it', () => {
@@ -550,8 +657,8 @@ describe('useTimelineZoom', () => {
         render(defaults({ layers: [layer('Basemap')] }))
         act(() => api.fitToLayer(outside))
 
-        expect(widened).toHaveLength(1)
-        expect(widened[0].start.toISOString()).toBe('2018-01-01T00:00:00.000Z')
+        expect(requested).toHaveLength(1)
+        expect(requested[0].start.toISOString()).toBe('2018-01-01T00:00:00.000Z')
     })
 
     test('ignores the runtime time mode entirely', () => {
@@ -748,23 +855,109 @@ describe('useTimelineZoom', () => {
             // that clears the pending widen must leave the view where the
             // flight has it, and the flight must reach the fit.
             render(defaults({ layers: [reaching()] }))
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
             expect(iso(api.view)).toEqual(iso(BOUNDS))
 
             frames(6)
             const midway = iso(api.view)
             expect(midway).not.toEqual(iso(BOUNDS))
 
-            render(defaults({ bounds: widened[0], layers: [reaching()] }))
+            render(defaults({ bounds: requested[0], layers: [reaching()] }))
             expect(iso(api.view)).toEqual(midway)
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
 
             settle()
             expect(iso(api.view)).toEqual([
                 '2018-06-01T00:00:00.000Z',
                 '2018-06-04T00:00:00.000Z',
             ])
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
+        })
+
+        test('a window that contracts closes only once the view has flown inside it', () => {
+            // Closed at once, the window would clamp the view into it in one
+            // frame. The view flies within the window held, and the window
+            // follows it in when the flight lands.
+            const owned = (name: string, start: string, end: string) =>
+                layer(
+                    name,
+                    nav({
+                        start: new Date(start),
+                        end: new Date(end),
+                        hasOwnStart: true,
+                        hasOwnEnd: true,
+                    })
+                )
+            const late = owned('Late', '2019-06-01T00:00:00Z', '2019-09-01T00:00:00Z')
+            const early = owned('Early', '2018-01-01T00:00:00Z', '2018-06-01T00:00:00Z')
+            const both = win('2018-01-01T00:00:00Z', '2019-09-01T00:00:00Z')
+
+            render(defaults({ bounds: both, layers: [late, early] }))
+            settle()
+            expect(iso(api.view)).toEqual(iso(both))
+            expect(requested).toEqual([])
+
+            render(defaults({ bounds: both, layers: [late] }))
+            frames(6)
+            expect(requested).toEqual([])
+            expect(api.view.start.getTime()).toBeGreaterThan(both.start.getTime())
+            expect(api.view.start.getTime()).toBeLessThan(late.navigation!.start.getTime())
+
+            settle()
+            expect(requested.map(iso)).toEqual([
+                ['2019-06-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
+            expect(iso(api.view)).toEqual(iso(requested[0]))
+        })
+
+        test('a window that grows and shrinks with nothing to fly is set in one request', () => {
+            const held = win('2018-01-01T00:00:00Z', '2019-06-01T00:00:00Z')
+            render(defaults({ bounds: held }))
+            act(() => api.toggleAutoFit())
+            act(() => api.setView(win('2019-04-01T00:00:00Z', '2019-05-01T00:00:00Z')))
+
+            const mid = layer(
+                'Mid',
+                nav({
+                    start: new Date('2019-03-01T00:00:00Z'),
+                    end: new Date('2019-09-01T00:00:00Z'),
+                    hasOwnStart: true,
+                    hasOwnEnd: true,
+                })
+            )
+            render(defaults({ bounds: held, layers: [mid] }))
+
+            expect(requested.map(iso)).toEqual([
+                ['2019-03-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
+        })
+
+        test('a contraction still in flight on unmount is handed to core', () => {
+            const owned = (name: string, start: string, end: string) =>
+                layer(
+                    name,
+                    nav({
+                        start: new Date(start),
+                        end: new Date(end),
+                        hasOwnStart: true,
+                        hasOwnEnd: true,
+                    })
+                )
+            const late = owned('Late', '2019-06-01T00:00:00Z', '2019-09-01T00:00:00Z')
+            const early = owned('Early', '2018-01-01T00:00:00Z', '2018-06-01T00:00:00Z')
+            const both = win('2018-01-01T00:00:00Z', '2019-09-01T00:00:00Z')
+
+            render(defaults({ bounds: both, layers: [late, early] }))
+            settle()
+            render(defaults({ bounds: both, layers: [late] }))
+            frames(2)
+            expect(requested).toEqual([])
+
+            act(() => root.render(<></>))
+
+            expect(requested.map(iso)).toEqual([
+                ['2019-06-01T00:00:00.000Z', '2019-09-01T00:00:00.000Z'],
+            ])
         })
 
         test('a fit made on mount survives a development-mode effect replay', () => {
@@ -775,7 +968,7 @@ describe('useTimelineZoom', () => {
                     </React.StrictMode>
                 )
             })
-            expect(widened).toHaveLength(1)
+            expect(requested).toHaveLength(1)
 
             settle()
 

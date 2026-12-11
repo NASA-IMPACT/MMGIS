@@ -28,9 +28,8 @@ export interface DateSelectorProps {
     onDateChange: (date: Date) => void
     /**
      * Renders a "Today" action beside the date, called with the current
-     * minute. The handler owns fitting the range to it, so the action is
-     * never disabled. When omitted, neither the action nor its divider is
-     * drawn.
+     * minute. Disabled while the current minute lies outside the range. When
+     * omitted, neither the action nor its divider is drawn.
      */
     onTodayClick?: (now: Date) => void
     /**
@@ -88,13 +87,20 @@ export const DateSelector: React.FC<DateSelectorProps> = ({
     }
     if (dateFormat) formattedDate = moment.utc(selectedDate).format(dateFormat)
 
-    // The clock is read on click, since the range's end is often the load
-    // time and the current minute soon passes it.
+    // Read on each render, which a change to the range brings about. The
+    // clock is read again on click, so an action left enabled after the
+    // current minute has passed the range's end does nothing.
+    const currentMinute = () => moment.utc().startOf('minute').toDate()
+    const inRange = (at: Date) => at >= startTime && at <= endTime
+    const todayInRange = inRange(currentMinute())
+
     const handleTodayClick = () => {
         if (!onTodayClick) return
+        const now = currentMinute()
+        if (!inRange(now)) return
         setHasPicked(true)
         setIsOpen(false)
-        onTodayClick(moment.utc().startOf('minute').toDate())
+        onTodayClick(now)
     }
 
     const popoverTitle =
@@ -322,7 +328,12 @@ export const DateSelector: React.FC<DateSelectorProps> = ({
                             className="date-selector-action today-button"
                             type="button"
                             onClick={handleTodayClick}
-                            title="Move to the current date and time"
+                            disabled={!todayInRange}
+                            title={
+                                todayInRange
+                                    ? 'Move to the current date and time'
+                                    : 'The current date is outside the timeline range'
+                            }
                         >
                             Today
                         </button>
